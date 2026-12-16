@@ -8,6 +8,7 @@ import { expect } from "chai";
 import { Hex, parseAbi, toFunctionSelector } from "viem";
 import { getClient } from "../src/utils/client";
 import { readContractOr } from "../src/utils/contract/readContractOr";
+import { currentRuling } from "../src/utils/contract/currentRuling";
 import { getArbitrationCost } from "../src/utils/contract/getArbitrationCost";
 import { getSubmissionBaseDeposit } from "../src/utils/contract/getSubmissionBaseDeposit";
 import { runEffect } from "./helpers/effects";
@@ -142,6 +143,81 @@ describe("Which failed reads use the fallback", () => {
         });
       }
     }
+  });
+
+  describe("for an answer that is too large", () => {
+    const readRulingAndDeposit = () =>
+      Promise.all([
+        runEffect(currentRuling, {
+          contractAddress: arbitrator,
+          chainId: 100,
+          blockNumber: FIRST_BLOCK,
+          disputeID: 1n,
+        }).then(({ output }) => output),
+        readDeposit(FIRST_BLOCK),
+      ]);
+
+    beforeEach(() => {
+      chain.reads.submissionBaseDeposit = () => DEPOSIT;
+      chain.reads.currentRuling = () => 2n;
+    });
+
+    for (const [code, message] of [
+      [
+        -32000,
+        "call returned result on length 120352 exceeding --rpc.returndata.limit 100000",
+      ],
+      [-32003, "response too large"],
+      [-32008, "Response is too big"],
+    ] as const) {
+      it(`uses it for that read only when the RPC says "${message}"`, async () => {
+        chain.reads.currentRuling = () => failsWholeCall(code, message);
+
+        expect(await readRulingAndDeposit()).to.deep.equal([0n, DEPOSIT]);
+      });
+    }
+
+    const readAtTwoBlocks = () =>
+      Promise.all([readDeposit(FIRST_BLOCK), readDeposit(FIRST_BLOCK + 1)]);
+
+    for (const [code, message] of [
+      [-32003, "response too large"],
+      [-32005, "MaxBatchResponseBodySize of 32768KB exceeded"],
+    ] as const) {
+      it(`stores the true values when a batch gets "${message}"`, async () => {
+        chain.outage = (batch) =>
+          batch.length > 1
+            ? {
+                answers: batch.map(({ id }) => ({
+                  jsonrpc: "2.0",
+                  id,
+                  error: { code, message },
+                })),
+              }
+            : undefined;
+
+        expect(await readAtTwoBlocks()).to.deep.equal([DEPOSIT, DEPOSIT]);
+      });
+    }
+
+    it("stores the true values when a batch gets one error for all calls", async () => {
+      chain.outage = (batch) =>
+        batch.length > 1
+          ? {
+              status: 200,
+              body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: null,
+                error: {
+                  code: -32011,
+                  message: "The batch response was too large",
+                },
+              }),
+            }
+          : undefined;
+
+      expect(await readAtTwoBlocks()).to.deep.equal([DEPOSIT, DEPOSIT]);
+    });
   });
 
   describe("for a read that takes too long", () => {

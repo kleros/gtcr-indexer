@@ -7,10 +7,14 @@ import {
   InvalidAddressError,
   RpcRequestError,
   TimeoutError,
+  UnknownRpcError,
 } from "viem";
 
 const EVM_FAILURE =
   /revert|vm execution error|out ?of ?gas|opcode|bad ?instruction|invalid ?jump|stack ?(underflow|overflow|limit)|gas uint64 overflow|return ?data out ?of ?bounds|out ?of ?offset|write protection|static ?call|call ?(depth|too ?deep)|precompile/i;
+
+const ANSWER_TOO_LARGE =
+  /returndata\.limit|response (is |was )?too (big|large)|MaxBatchResponseBodySize/i;
 
 const EXECUTION_TIMEOUT = /time(d|-|\s)*out|deadline exceeded/i;
 
@@ -40,7 +44,8 @@ export const isTimeout = (error: unknown): error is BaseError =>
 const isFailedExecution = (cause: unknown) =>
   cause instanceof ExecutionRevertedError ||
   cause instanceof ContractTimeoutError ||
-  (cause instanceof RpcRequestError && EVM_FAILURE.test(cause.details));
+  (cause instanceof RpcRequestError &&
+    (EVM_FAILURE.test(cause.details) || ANSWER_TOO_LARGE.test(cause.details)));
 
 const isUnusableArgument = (cause: unknown) =>
   cause instanceof AbiEncodingBytesSizeMismatchError ||
@@ -53,8 +58,12 @@ export const isFailedCall = (error: unknown): boolean =>
     (cause) => isFailedExecution(cause) || isUnusableArgument(cause)
   ) !== null;
 
+const isBatchWithoutAnswers = (error: unknown) =>
+  error instanceof BaseError &&
+  error.walk((cause) => cause instanceof UnknownRpcError) !== null;
+
 export const mayComeFromAnotherRead = (error: unknown): boolean =>
-  isFailedCall(error) || isTimeout(error);
+  isFailedCall(error) || isTimeout(error) || isBatchWithoutAnswers(error);
 
 export const isContractFailure = (error: unknown): boolean =>
   error instanceof ContractFunctionExecutionError
