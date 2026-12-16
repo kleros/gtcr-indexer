@@ -1,5 +1,10 @@
 import { experimental_createEffect, S } from "envio";
-import { isRecord, keepUsableFields, tryFetchIpfsFile } from ".";
+import {
+  isRecord,
+  keepUsableFields,
+  tryFetchIpfsFile,
+  withStorableKeys,
+} from ".";
 
 const itemMetadataSchema = S.schema({
   columns: S.array(
@@ -17,19 +22,21 @@ const isUsableInColumn = (value: unknown, key: string) =>
   typeof value === (key === "isIdentifier" ? "boolean" : "string");
 
 const isUsableValue = (value: unknown) =>
-  ["string", "number", "boolean"].includes(typeof value);
+  ["string", "boolean"].includes(typeof value) || Number.isFinite(value);
 
-const withUsableFields = (file: unknown) =>
-  isRecord(file)
+const withUsableFields = (item: unknown) => {
+  const file = withStorableKeys(item);
+  return isRecord(file)
     ? {
         columns: Array.isArray(file.columns)
           ? file.columns
               .filter(isRecord)
               .map((column) => keepUsableFields(column, isUsableInColumn))
-          : file.columns,
+          : undefined,
         values: keepUsableFields(file.values, isUsableValue),
       }
     : file;
+};
 
 /**
  * Fetches Item's data from ipfs uri provided

@@ -1,13 +1,14 @@
 import { chain, resetChain, Serve } from "./helpers/chain";
 import { expect } from "chai";
 import { keccak256, toBytes } from "viem";
+import { fetchEvidenceData } from "../src/utils/ipfs/fetchEvidenceData";
 import { fetchItemData } from "../src/utils/ipfs/fetchItemData";
+import { fetchRegistryMetadata } from "../src/utils/ipfs/fetchRegistryMetadata";
 import { runEffect } from "./helpers/effects";
 import {
   emptyList,
   indexedItem,
   LightList,
-  registryID,
 } from "./helpers/lightList";
 import { realWait, restoreWaits, speedUpRetryWaits } from "./helpers/waits";
 
@@ -20,7 +21,9 @@ const column = (label: string) => ({
   isIdentifier: false,
 });
 
-describe("Unusual item files", () => {
+const definedFieldsOf = (output: unknown) => JSON.parse(JSON.stringify(output));
+
+describe("Unusual files", () => {
   beforeEach(() => {
     resetChain();
     speedUpRetryWaits();
@@ -100,19 +103,117 @@ describe("Unusual item files", () => {
     expect(props.map(({ label }) => label)).to.have.members(labels);
   });
 
-  it("leave the entry without file data when nested very deeply", async () => {
-    const nested = "[".repeat(200_000) + "]".repeat(200_000);
-    const db = await indexItem(((res) => {
+  const sendJson =
+    (body: string): Serve =>
+    (res) => {
       res.setHeader("content-type", "application/json");
-      res.end(`{"columns":[],"values":{"Deep":${nested}}}`);
-    }) satisfies Serve);
+      res.end(body);
+    };
 
-    expect(indexedItem(db, itemID)?.status).to.equal("Registered");
+  const nested = "[".repeat(200_000) + "]".repeat(200_000);
+
+  it("keep the other fields when one value is nested very deeply", async () => {
+    const columns = JSON.stringify(
+      ["Name", "Extra"].map((label) => ({ ...column(label), isIdentifier: true }))
+    );
+    const db = await indexItem(
+      sendJson(`{"columns":${columns},"values":{"Name":"X","Extra":${nested}}}`)
+    );
+
     expect(
-      db.entities.ItemProp.getAll().filter(
-        ({ item_id }) => item_id === `${itemID}@${registryID}`
-      )
-    ).to.deep.equal([]);
+      db.entities.ItemProp.getAll().map(({ label, value }) => [label, value])
+    ).to.have.deep.members([
+      ["Name", "X"],
+      ["Extra", "-"],
+    ]);
+    expect(indexedItem(db, itemID)).to.include({ key0: "X", key1: "-" });
+  });
+
+  it("are not used when the whole file or its columns are nested very deeply", async () => {
+    for (const body of [
+      nested,
+      `{"columns":${nested},"values":${nested}}`,
+      `{"columns":{"Deep":${nested}},"values":{}}`,
+    ]) {
+      chain.files["item.json"] = sendJson(body);
+
+      const { output } = await runEffect(fetchItemData, {
+        ipfsHash: "item.json",
+      });
+
+      expect(output?.values ?? {}).to.deep.equal({});
+    }
+  });
+
+  it("keep the text of a deeply nested evidence or registry file", async () => {
+    chain.files["evidence.json"] = sendJson(
+      `{"title":"Proof","description":${nested}}`
+    );
+    chain.files["registry.json"] = sendJson(
+      `{"other":${nested},"metadata":{"tcrTitle":"Tokens","itemName":${nested}}}`
+    );
+
+    const evidence = await runEffect(fetchEvidenceData, {
+      ipfsHash: "evidence.json",
+    });
+    const registry = await runEffect(fetchRegistryMetadata, {
+      ipfsHash: "registry.json",
+    });
+
+    expect(definedFieldsOf(evidence.output)).to.deep.equal({ title: "Proof" });
+    expect(definedFieldsOf(registry.output)).to.deep.equal({
+      metadata: { tcrTitle: "Tokens" },
+    });
+  });
+
+  it("give an output that reads back the same from JSON", async () => {
+    chain.files["item.json"] = sendJson(
+      `{"columns":[],"values":{"Small":1.5,"Large":1e999,"Negative":-1e999}}`
+    );
+
+    const { output } = await runEffect(fetchItemData, {
+      ipfsHash: "item.json",
+    });
+
+    expect(output).to.deep.equal({ columns: [], values: { Small: 1.5 } });
+    expect(JSON.parse(JSON.stringify(output))).to.deep.equal(output);
+  });
+
+  it("keep the field whose name needs no change when two names become equal", async () => {
+    for (const body of [
+      `{"columns":[],"values":{"Name":"X","Na\\u0000me":"Y"}}`,
+      `{"columns":[],"values":{"Na\\u0000me":"Y","Name":"X"}}`,
+    ]) {
+      chain.files["item.json"] = sendJson(body);
+
+      const { output } = await runEffect(fetchItemData, {
+        ipfsHash: "item.json",
+      });
+
+      expect(output?.values).to.deep.equal({ Name: "X" });
+    }
+  });
+
+  it("change only the unusable fields of a registry", async () => {
+    chain.files["registry.json"] = {
+      metadata: {
+        tcrTitle: "Tokens",
+        itemName: "Token",
+        itemNamePlural: null,
+        description: ["A list"],
+        isTCRofTcrs: true,
+        relTcrDisabled: "true",
+      },
+    };
+
+    const { output, cached } = await runEffect(fetchRegistryMetadata, {
+      ipfsHash: "registry.json",
+    });
+
+    expect(definedFieldsOf(output)).to.deep.equal({
+      metadata: { tcrTitle: "Tokens", itemName: "Token", isTCRofTcrs: true },
+    });
+    expect(cached).to.equal(true);
   });
 
   it("get the full time limit after they wait for a free download", async function () {

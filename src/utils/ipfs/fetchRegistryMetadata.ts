@@ -1,5 +1,10 @@
 import { experimental_createEffect, S } from "envio";
-import { tryFetchIpfsFile } from ".";
+import {
+  isRecord,
+  keepUsableFields,
+  tryFetchIpfsFile,
+  withStorableKeys,
+} from ".";
 
 const registryMetadataSchema = S.schema({
   metadata: S.optional(
@@ -16,6 +21,23 @@ const registryMetadataSchema = S.schema({
     })
   ),
 });
+
+const FLAGS = [
+  "isConnectedTCR",
+  "requireRemovalEvidence",
+  "isTCRofTcrs",
+  "relTcrDisabled",
+];
+
+const isUsable = (value: unknown, key: string) =>
+  typeof value === (FLAGS.includes(key) ? "boolean" : "string");
+
+const withUsableFields = (registry: unknown) => {
+  const file = withStorableKeys(registry);
+  return isRecord(file)
+    ? { metadata: keepUsableFields(file.metadata, isUsable) }
+    : file;
+};
 
 /**
  * Fetches Registry's metadata from ipfs uri provided
@@ -37,7 +59,10 @@ export const fetchRegistryMetadata = experimental_createEffect(
     try {
       const data = await tryFetchIpfsFile(ipfsHash, context);
 
-      const parsed = S.parseOrThrow(data, registryMetadataSchema);
+      const parsed = S.parseOrThrow(
+        withUsableFields(data),
+        registryMetadataSchema
+      );
 
       return parsed;
     } catch (err) {
