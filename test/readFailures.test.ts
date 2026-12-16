@@ -320,13 +320,34 @@ describe("Which failed reads use the fallback", () => {
       expect(await stops(() => readDeposit(FIRST_BLOCK))).to.equal(true);
     });
 
-    it("stops when only the read from the list takes too long", async () => {
-      chain.reads.submissionBaseDeposit = () => timesOut();
+    for (const code of [-32000, -32603]) {
+      it(`stops when only the read from the list takes too long, with code ${code}`, async () => {
+        chain.reads.submissionBaseDeposit = () =>
+          failsWholeCall(code, "request timed out");
 
-      expect(await stopReason(readDeposit(FIRST_BLOCK))).to.include(
-        "execution aborted (timeout = 5s)"
-      );
-    });
+        expect(await stopReason(readDeposit(FIRST_BLOCK))).to.include(
+          "request timed out"
+        );
+      });
+    }
+
+    for (const status of [504, 524]) {
+      it(`uses it for a slow arbitrator when the gateway answers ${status}`, async () => {
+        const selector = toFunctionSelector("arbitrationCost(bytes)").slice(2);
+        chain.outage = (batch) =>
+          JSON.stringify(batch).includes(selector)
+            ? { status, body: '{"message":"upstream"}' }
+            : undefined;
+
+        expect(await readDepositAndCost()).to.deep.equal([DEPOSIT, 0n]);
+      });
+
+      it(`stops when the gateway answers ${status} to every call`, async () => {
+        chain.outage = () => ({ status, body: '{"message":"upstream"}' });
+
+        expect(await stopReason(readCost())).to.include(`Status: ${status}`);
+      });
+    }
 
     it("stops when the RPC is slow for every call that reads state", async () => {
       const callsNothing = encodeFunctionData({

@@ -3,6 +3,7 @@ import {
   BaseError,
   ContractFunctionExecutionError,
   ExecutionRevertedError,
+  HttpRequestError,
   IntegerOutOfRangeError,
   InvalidAddressError,
   RpcRequestError,
@@ -16,12 +17,14 @@ const EVM_FAILURE =
 const ANSWER_TOO_LARGE =
   /returndata\.limit|response (is |was )?too (big|large)|MaxBatchResponseBodySize/i;
 
+const GATEWAY_TIMEOUT_STATUSES = [504, 524];
+
 const EXECUTION_TIMEOUT = /time(d|-|\s)*out|deadline exceeded/i;
 
 export class ContractTimeoutError extends BaseError {
   constructor(cause: BaseError) {
     super("The contract is too slow: the RPC answered other calls in time.", {
-      cause,
+      details: cause.details || cause.shortMessage,
     });
   }
 }
@@ -41,6 +44,8 @@ export const isTimeout = (error: unknown): error is BaseError =>
   error.walk(
     (cause) =>
       cause instanceof TimeoutError ||
+      (cause instanceof HttpRequestError &&
+        GATEWAY_TIMEOUT_STATUSES.includes(cause.status ?? 0)) ||
       (cause instanceof RpcRequestError &&
         EXECUTION_TIMEOUT.test(cause.details))
   ) !== null;
