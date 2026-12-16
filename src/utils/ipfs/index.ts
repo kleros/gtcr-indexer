@@ -9,6 +9,7 @@ const httpsAgent = new https.Agent({
 });
 
 const RETRY_DELAY_MS = 5000;
+const GATEWAY_TIMEOUT_MS = 30_000;
 
 async function fetchFromEndpoint(
   endpoint: string,
@@ -16,7 +17,10 @@ async function fetchFromEndpoint(
   context: EffectContext
 ): Promise<JSON | null> {
   try {
-    const response = await axios.get(`${endpoint}/${ipfsHash}`, { httpsAgent });
+    const response = await axios.get(`${endpoint}/${ipfsHash}`, {
+      httpsAgent,
+      timeout: GATEWAY_TIMEOUT_MS,
+    });
 
     if (response.data) {
       const metadata: any = response.data;
@@ -50,12 +54,11 @@ export async function tryFetchIpfsFile(
     }
   }
 
-  // Retry once after a short pause to ride out transient gateway errors.
   if (retry) {
     await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
     return tryFetchIpfsFile(tokenId, context, false);
   }
 
-  context.log.error("Unable to fetch from all endpoints");
+  context.log.warn(`No gateway served IPFS file ${tokenId}`);
   return null;
 }
