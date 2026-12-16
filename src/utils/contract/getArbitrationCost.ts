@@ -2,6 +2,7 @@ import { ZERO } from "..";
 import { getClient } from "../client";
 import { getArbitratorContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
+import { readContractOr } from "./readContractOr";
 
 export const getArbitrationCost = experimental_createEffect(
   {
@@ -21,20 +22,20 @@ export const getArbitrationCost = experimental_createEffect(
     const client = getClient(chainId);
 
     // arbitrationCost
-    let result: bigint;
-    try {
-      result = await client.readContract({
-        ...arbitrator,
-        functionName: "arbitrationCost",
-        blockNumber: BigInt(blockNumber),
-        args: [extraData as `0x${string}`],
-      });
-    } catch (error) {
-      context.log.error(
-        `Error fetching arbitration cost details from arbitrator : ${contractAddress}, ${error}`
-      );
-      result = ZERO;
-    }
+    const result = await readContractOr<bigint>(
+      ZERO,
+      () =>
+        client.readContract({
+          ...arbitrator,
+          functionName: "arbitrationCost",
+          blockNumber: BigInt(blockNumber),
+          args: [extraData as `0x${string}`],
+        }),
+      (error) =>
+        context.log.error(
+          `Error fetching arbitration cost details from arbitrator : ${contractAddress}, ${error}`
+        )
+    );
 
     return result;
   }

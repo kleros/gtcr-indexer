@@ -3,6 +3,7 @@ import { ZERO_ADDRESS } from "..";
 import { getClient } from "../client";
 import { getGTCRContract, getLGTCRContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
+import { readContractOr } from "./readContractOr";
 
 export const getRequestInfo = experimental_createEffect(
   {
@@ -47,31 +48,21 @@ export const getRequestInfo = experimental_createEffect(
     const client = getClient(chainId);
 
     // disputed, disputeID, submissionTime, resolved, parties, numberOfRounds, ruling, requestArbitrator, requestArbitratorExtraData, metaEvidenceID
-    let results: readonly [
-      boolean,
-      bigint,
-      bigint,
-      boolean,
-      readonly [string, string, string],
-      bigint,
-      number,
-      string,
-      string,
-      bigint
-    ];
-    try {
-      results = await client.readContract({
-        address: contract.address,
-        abi: contract.abi,
-        functionName: "getRequestInfo",
-        blockNumber: BigInt(blockNumber),
-        args: [itemID as `0x${string}`, requestIndex],
-      });
-    } catch (error) {
-      context.log.error(
-        `Error fetching request info: ${itemID}-${requestIndex}, ${error}`
-      );
-      results = [
+    const results = await readContractOr<
+      readonly [
+        boolean,
+        bigint,
+        bigint,
+        boolean,
+        readonly [string, string, string],
+        bigint,
+        number,
+        string,
+        string,
+        bigint,
+      ]
+    >(
+      [
         false,
         0n,
         0n,
@@ -82,8 +73,20 @@ export const getRequestInfo = experimental_createEffect(
         ZERO_ADDRESS,
         ZERO_ADDRESS,
         0n,
-      ];
-    }
+      ],
+      () =>
+        client.readContract({
+          address: contract.address,
+          abi: contract.abi,
+          functionName: "getRequestInfo",
+          blockNumber: BigInt(blockNumber),
+          args: [itemID as `0x${string}`, requestIndex],
+        }),
+      (error) =>
+        context.log.error(
+          `Error fetching request info: ${itemID}-${requestIndex}, ${error}`
+        )
+    );
 
     const [
       disputed,

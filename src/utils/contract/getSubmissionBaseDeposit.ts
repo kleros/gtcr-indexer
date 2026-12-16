@@ -1,6 +1,7 @@
 import { getClient } from "../client";
 import { getLGTCRContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
+import { readContractOr } from "./readContractOr";
 
 export const getSubmissionBaseDeposit = experimental_createEffect(
   {
@@ -18,17 +19,19 @@ export const getSubmissionBaseDeposit = experimental_createEffect(
     const lgtcr = getLGTCRContract(contractAddress);
     const client = getClient(chainId);
 
-    let result: bigint;
-    try {
-      result = await client.readContract({
-        ...lgtcr,
-        functionName: "submissionBaseDeposit",
-        blockNumber: BigInt(blockNumber),
-      });
-    } catch (error) {
-      context.log.error(`Error fetching submissionBaseDeposit info:, ${error}`);
-      result = 0n;
-    }
+    const result = await readContractOr<bigint>(
+      0n,
+      () =>
+        client.readContract({
+          ...lgtcr,
+          functionName: "submissionBaseDeposit",
+          blockNumber: BigInt(blockNumber),
+        }),
+      (error) =>
+        context.log.error(
+          `Error fetching submissionBaseDeposit info:, ${error}`
+        )
+    );
 
     return result;
   }

@@ -11,7 +11,9 @@ import { abi as lightAbi } from "../../abis/LightGeneralizedTCR";
 
 type Reads = Record<string, (args: readonly unknown[]) => unknown>;
 type RpcCall = { id: number; method: string; params: [{ data: Hex }] };
-type Outage = (batch: RpcCall[]) => { status: number; body: string } | undefined;
+type Outage = (
+  batch: RpcCall[]
+) => { status: number; body: string } | undefined;
 
 export const chain = {
   reads: {} as Reads,
