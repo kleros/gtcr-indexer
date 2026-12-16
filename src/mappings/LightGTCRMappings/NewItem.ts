@@ -3,6 +3,7 @@ import {
   extractPath,
   JSONValueToBool,
   JSONValueToMaybeString,
+  ONE,
   ZERO,
   ZERO_ADDRESS,
 } from "../../utils";
@@ -20,8 +21,12 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
   loader: async ({ event, context }) => {
     const ipfsHash = extractPath(event.params._data);
 
-    const [registry, itemMetadata] = await Promise.all([
+    const graphItemID =
+      event.params._itemID + "@" + event.srcAddress.toLowerCase();
+
+    const [registry, removedItem, itemMetadata] = await Promise.all([
       context.LRegistry.get(event.srcAddress.toLowerCase()),
+      context.LItem.get(graphItemID),
       context.effect(fetchItemData, { ipfsHash }),
     ]);
 
@@ -30,8 +35,12 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
       return;
     }
 
-    const graphItemID =
-      event.params._itemID + "@" + event.srcAddress.toLowerCase();
+    if (removedItem) {
+      context.LRegistry.set({
+        ...registry,
+        numberOfAbsent: registry.numberOfAbsent - ONE,
+      });
+    }
 
     const item: LItem = {
       id: graphItemID,

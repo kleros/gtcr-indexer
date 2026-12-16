@@ -12,7 +12,7 @@ import { getItemInfo } from "../../utils/contract/getItemInfo";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 import { getRemovalBaseDeposit } from "../../utils/contract/getRemovalBaseDeposit";
 import { getSubmissionBaseDeposit } from "../../utils/contract/getSubmissionBaseDeposit";
-import { updateCounters } from "../helpers/updateCounters";
+import { getCountedStatus, updateCounters } from "../helpers/updateCounters";
 import { buildNewRound } from "../helpers/buildRound";
 
 LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
@@ -75,14 +75,6 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       return;
     }
 
-    // `previousStatus` and `newStatus` are used for accounting.
-    // Note that if this is the very first request of an item,
-    // item.status and item.dispute are dirty because they were set by
-    // handleNewItem, executed before this handler and so `previousStatus`
-    // would be wrong. We use a condition to detect if its the very
-    // first request and if so, ignore its contents (see below in accounting).
-    const previousStatus = getExtendedStatus(item.disputed, item.status);
-
     const updatedItem: LItem = {
       ...item,
       numberOfRequests: item.numberOfRequests + ONE,
@@ -141,17 +133,7 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
     const round = buildNewRound(roundID, requestID, event.block.timestamp);
 
     // Accounting.
-    if (itemInfo.numberOfRequests === ONE) {
-      // This is the first request for this item, which must be
-      // a registration request.
-      context.LRegistry.set({
-        ...registry,
-        numberOfRegistrationRequested:
-          registry.numberOfRegistrationRequested + ONE,
-      });
-    } else {
-      updateCounters(previousStatus, newStatus, registry, context);
-    }
+    updateCounters(getCountedStatus(item), newStatus, registry, context);
 
     context.LRequest.set(request);
     context.LItem.set(updatedItem);

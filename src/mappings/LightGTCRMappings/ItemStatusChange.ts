@@ -1,5 +1,6 @@
 import { LightGeneralizedTCR, LItem, LRequest } from "generated";
 import {
+  ABSENT,
   CHALLENGER_CODE,
   CLEARING_REQUESTED_CODE,
   getExtendedStatus,
@@ -7,11 +8,12 @@ import {
   getStatus,
   NO_RULING_CODE,
   ONE,
+  REGISTERED,
   REGISTRATION_REQUESTED_CODE,
   REQUESTER_CODE,
 } from "../../utils";
 import { getItemInfo } from "../../utils/contract/getItemInfo";
-import { updateCounters } from "../helpers/updateCounters";
+import { getCountedStatus, updateCounters } from "../helpers/updateCounters";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 
 LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
@@ -19,6 +21,31 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
     try {
       const graphItemID =
         event.params._itemID + "@" + event.srcAddress.toLowerCase();
+
+      if (event.params._updatedDirectly) {
+        const [item, registry] = await Promise.all([
+          context.LItem.get(graphItemID),
+          context.LRegistry.get(event.srcAddress.toLowerCase()),
+        ]);
+        if (!item) {
+          context.log.error(`LItem at graphItemID ${graphItemID} not found`);
+          return;
+        }
+        if (!registry) {
+          context.log.error(`LRegistry at ${event.srcAddress} not found`);
+          return;
+        }
+
+        const status = item.status === REGISTERED ? ABSENT : REGISTERED;
+        updateCounters(
+          getCountedStatus(item),
+          getExtendedStatus(false, status),
+          registry,
+          context
+        );
+        context.LItem.set({ ...item, disputed: false, status });
+        return;
+      }
 
       // This handler is used to handle transactions to item statuses 0 and 1.
       // All other status updates are handled elsewhere.
@@ -71,24 +98,7 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
       const previousStatus = getExtendedStatus(item.disputed, item.status);
       const newStatus = getExtendedStatus(false, getStatus(itemInfo.status));
       if (previousStatus !== newStatus) {
-        updateCounters(
-          previousStatus,
-          newStatus,
-          registry,
-          context,
-          event.params._updatedDirectly
-        );
-      }
-
-      if (event.params._updatedDirectly) {
-        // Direct actions (e.g. addItemDirectly and removeItemDirectly)
-        // don't involve any requests. Only the item is updated.
-        context.LItem.set({
-          ...item,
-          disputed: false,
-          status: getStatus(itemInfo.status),
-        });
-        return;
+        updateCounters(previousStatus, newStatus, registry, context);
       }
 
       const updatedItem: LItem = {
