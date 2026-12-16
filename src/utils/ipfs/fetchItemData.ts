@@ -1,4 +1,5 @@
 import { experimental_createEffect, S } from "envio";
+import { fitsCacheKey } from "../fitsCacheKey";
 import {
   isRecord,
   keepUsableFields,
@@ -54,6 +55,7 @@ export const fetchItemData = experimental_createEffect(
   },
   async ({ input, context }) => {
     const { ipfsHash } = input;
+    if (!fitsCacheKey(ipfsHash)) context.cache = false;
 
     try {
       const metadata = await tryFetchIpfsFile(ipfsHash, context);
