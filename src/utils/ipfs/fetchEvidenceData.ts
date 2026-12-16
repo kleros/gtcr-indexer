@@ -1,5 +1,5 @@
 import { experimental_createEffect, S } from "envio";
-import { tryFetchIpfsFile } from ".";
+import { keepUsableFields, tryFetchIpfsFile } from ".";
 
 const evidenceSchema = S.schema({
   title: S.optional(S.string),
@@ -29,7 +29,10 @@ export const fetchEvidenceData = experimental_createEffect(
     try {
       const data = await tryFetchIpfsFile(ipfsHash, context);
 
-      const parsed = S.parseOrThrow(data, evidenceSchema);
+      const parsed = S.parseOrThrow(
+        keepUsableFields(data, (value) => typeof value === "string"),
+        evidenceSchema
+      );
 
       return parsed;
     } catch (err) {

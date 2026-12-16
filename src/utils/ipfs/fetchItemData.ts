@@ -1,19 +1,35 @@
 import { experimental_createEffect, S } from "envio";
-import { tryFetchIpfsFile } from ".";
+import { isRecord, keepUsableFields, tryFetchIpfsFile } from ".";
 
 const itemMetadataSchema = S.schema({
   columns: S.array(
     S.schema({
-      label: S.string,
-      description: S.string,
+      label: S.optional(S.string),
+      description: S.optional(S.string),
       isIdentifier: S.optional(S.boolean),
-      type: S.string,
+      type: S.optional(S.string),
     })
   ),
-  values: S.record(
-    S.union([S.string, S.number, S.boolean, S.bigint, S.array, S.object])
-  ),
+  values: S.record(S.union([S.string, S.number, S.boolean, S.bigint])),
 });
+
+const isUsableInColumn = (value: unknown, key: string) =>
+  typeof value === (key === "isIdentifier" ? "boolean" : "string");
+
+const isUsableValue = (value: unknown) =>
+  ["string", "number", "boolean"].includes(typeof value);
+
+const withUsableFields = (file: unknown) =>
+  isRecord(file)
+    ? {
+        columns: Array.isArray(file.columns)
+          ? file.columns
+              .filter(isRecord)
+              .map((column) => keepUsableFields(column, isUsableInColumn))
+          : file.columns,
+        values: keepUsableFields(file.values, isUsableValue),
+      }
+    : file;
 
 /**
  * Fetches Item's data from ipfs uri provided
@@ -35,7 +51,10 @@ export const fetchItemData = experimental_createEffect(
     try {
       const metadata = await tryFetchIpfsFile(ipfsHash, context);
 
-      const parsed = S.parseOrThrow(metadata, itemMetadataSchema);
+      const parsed = S.parseOrThrow(
+        withUsableFields(metadata),
+        itemMetadataSchema
+      );
 
       return parsed;
     } catch (err) {
