@@ -1,5 +1,6 @@
 import { chain, resetChain, Serve } from "./helpers/chain";
 import { expect } from "chai";
+import { dirname } from "path";
 import { keccak256, toBytes } from "viem";
 import { fetchEvidenceData } from "../src/utils/ipfs/fetchEvidenceData";
 import { fetchItemData } from "../src/utils/ipfs/fetchItemData";
@@ -11,6 +12,12 @@ import {
   LightList,
 } from "./helpers/lightList";
 import { realWait, restoreWaits, speedUpRetryWaits } from "./helpers/waits";
+
+const Logging = require(
+  require.resolve("envio/src/Logging.res.js", {
+    paths: [dirname(require.resolve("generated"))],
+  })
+);
 
 const itemID = "0x" + "ab".repeat(32);
 
@@ -127,6 +134,37 @@ describe("Unusual files", () => {
       ["Extra", "-"],
     ]);
     expect(indexedItem(db, itemID)).to.include({ key0: "X", key1: "-" });
+  });
+
+  it("keep the other fields at any depth when the logger prints info", async () => {
+    const logger = Logging.getLogger();
+    const print = console.log;
+    Logging.setLogger(
+      Logging.makeLogger("console-pretty", "", "info", "info")
+    );
+    console.log = () => {};
+    try {
+      for (const depth of [10, 1_000, 1_500, 3_000, 10_000]) {
+        const extra = "[".repeat(depth) + "]".repeat(depth);
+        const columns = JSON.stringify(["Name", "Extra"].map(column));
+        const props = await propsOf(
+          sendJson(
+            `{"columns":${columns},"values":{"Name":"X","Extra":${extra}}}`
+          )
+        );
+
+        expect(
+          props.map(({ label, value }) => [label, value]),
+          `depth ${depth}`
+        ).to.have.deep.members([
+          ["Name", "X"],
+          ["Extra", "-"],
+        ]);
+      }
+    } finally {
+      console.log = print;
+      Logging.setLogger(logger);
+    }
   });
 
   it("are not used when the whole file or its columns are nested very deeply", async () => {

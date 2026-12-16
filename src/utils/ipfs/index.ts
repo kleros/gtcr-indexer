@@ -67,9 +67,8 @@ async function fetchFromEndpoint(
     );
 
     if (response.data) {
-      const metadata: any = response.data;
-      context.log.info(metadata);
-      return metadata;
+      context.log.info(`Fetched ${endpoint}/${ipfsHash}`);
+      return response.data;
     } else {
       throw new Error("Unable to fetch from endpoint");
     }
