@@ -1,61 +1,50 @@
-import { EffectContext } from "envio";
+import { EffectContext, S } from "envio";
 import axios from "axios";
 import https from "https";
 
-const httpsAgent = new https.Agent({
-  // rejectUnauthorized: false, // Disable TLS cert check for debug
-  keepAlive: true,
-  maxSockets: 100,
-});
+const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 100 });
+const REQUEST_TIMEOUT_MS = 10_000;
+const RETRY_DELAY_MS = 5_000;
 
-const RETRY_DELAY_MS = 5000;
-
-async function fetchFromEndpoint(
-  endpoint: string,
+export async function tryFetchIpfsFile<T extends object>(
   ipfsHash: string,
-  context: EffectContext
-): Promise<JSON | null> {
-  try {
-    const response = await axios.get(`${endpoint}/${ipfsHash}`, { httpsAgent });
-
-    if (response.data) {
-      const metadata: any = response.data;
-      context.log.info(metadata);
-      return metadata;
-    } else {
-      throw new Error("Unable to fetch from endpoint");
-    }
-  } catch (e) {
-    context.log.warn(`Unable to fetch from ${endpoint}/${ipfsHash} : ${e}`);
-  }
-  return null;
-}
-
-export async function tryFetchIpfsFile(
-  tokenId: string,
   context: EffectContext,
-  retry = true
-): Promise<JSON | null> {
-  const endpoints = [
-    process.env.ENVIO_KLEROS_CDN_LINK || "",
-    "https://ipfs.io/ipfs",
-  ];
+  schema: S.Schema<T>
+): Promise<T | undefined> {
+  const endpoints = [process.env.ENVIO_KLEROS_CDN_LINK, "https://ipfs.io/ipfs"];
 
-  for (const endpoint of endpoints) {
-    if (!endpoint) continue;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
 
-    const metadata = await fetchFromEndpoint(endpoint, tokenId, context);
-    if (metadata) {
-      return metadata;
+    for (const [index, endpoint] of endpoints.entries()) {
+      if (!endpoint) continue;
+
+      try {
+        const { data } = await axios.get<unknown>(`${endpoint}/${ipfsHash}`, {
+          httpsAgent,
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+
+        // A gateway can serve HTML or an error object with HTTP 200. Validate
+        // before accepting the response, even for schemas with optional fields.
+        const parsed = S.parseOrThrow(data, schema);
+        if (Object.values(parsed).some((value) => value !== undefined)) {
+          return parsed;
+        }
+        throw new Error("No recognized metadata fields");
+      } catch (error) {
+        const reason = axios.isAxiosError(error)
+          ? (error.response?.status ?? error.code ?? "request failed")
+          : "invalid metadata";
+        context.log.warn(`IPFS gateway ${index + 1} failed: ${reason}`);
+      }
     }
   }
 
-  // Retry once after a short pause to ride out transient gateway errors.
-  if (retry) {
-    await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-    return tryFetchIpfsFile(tokenId, context, false);
-  }
-
-  context.log.error("Unable to fetch from all endpoints");
-  return null;
+  // Keep successful results cacheable, but let a later run retry this input.
+  context.cache = false;
+  context.log.error("Unable to fetch valid metadata from any IPFS gateway");
+  return undefined;
 }

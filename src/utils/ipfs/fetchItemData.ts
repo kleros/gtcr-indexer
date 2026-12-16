@@ -30,22 +30,6 @@ export const fetchItemData = experimental_createEffect(
     output: S.optional(itemMetadataSchema),
     cache: true,
   },
-  async ({ input, context }) => {
-    const { ipfsHash } = input;
-
-    try {
-      const metadata = await tryFetchIpfsFile(ipfsHash, context);
-
-      const parsed = S.parseOrThrow(metadata, itemMetadataSchema);
-
-      return parsed;
-    } catch (err) {
-      if (err instanceof Error) {
-        context.log.error(`Error fetching Item Metadata: ${err.message}`);
-      }
-      // Don't cache failures, so a later run fetches again.
-      context.cache = false;
-      return undefined;
-    }
-  }
+  ({ input, context }) =>
+    tryFetchIpfsFile(input.ipfsHash, context, itemMetadataSchema)
 );
