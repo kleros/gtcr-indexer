@@ -1,4 +1,5 @@
 import { ItemProp, LightGeneralizedTCR, LItem } from "generated";
+import { keccak256, toBytes } from "viem";
 import {
   extractPath,
   JSONValueToBool,
@@ -8,6 +9,15 @@ import {
   ZERO_ADDRESS,
 } from "../../utils";
 import { fetchItemData } from "../../utils/ipfs/fetchItemData";
+
+const MAX_ID_BYTES = 2_600;
+
+const getItemPropID = (graphItemID: string, label: string) => {
+  const id = `${graphItemID}@${label}`;
+  return Buffer.byteLength(id) <= MAX_ID_BYTES
+    ? id
+    : `${graphItemID}#${keccak256(toBytes(label))}`;
+};
 
 // We assume this is an item added via addItemDirectly and care
 // only about saving the item json data.
@@ -85,7 +95,7 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
         : "missing-label".concat(i.toString());
 
       let itemProp: ItemProp = {
-        id: graphItemID + "@" + checkedLabel,
+        id: getItemPropID(graphItemID, checkedLabel),
         label: JSONValueToMaybeString(label),
         value: JSONValueToMaybeString(values?.[checkedLabel]),
         itemType: JSONValueToMaybeString(col.type),
