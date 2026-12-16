@@ -1,9 +1,7 @@
 import {
   AbiEncodingBytesSizeMismatchError,
   BaseError,
-  CallExecutionError,
   ContractFunctionExecutionError,
-  ContractFunctionRevertedError,
   ExecutionRevertedError,
   IntegerOutOfRangeError,
   InvalidAddressError,
@@ -24,6 +22,12 @@ export class ContractTimeoutError extends BaseError {
   }
 }
 
+export class RpcFailure extends Error {
+  constructor(readonly cause: unknown) {
+    super(String(cause));
+  }
+}
+
 export const isTimeout = (error: unknown): error is BaseError =>
   error instanceof BaseError &&
   error.walk(
@@ -33,34 +37,26 @@ export const isTimeout = (error: unknown): error is BaseError =>
         EXECUTION_TIMEOUT.test(cause.details))
   ) !== null;
 
-const isUnreadableAnswer = (error: BaseError) =>
-  error instanceof ContractFunctionExecutionError &&
-  !(error.cause instanceof CallExecutionError) &&
-  !(error.cause instanceof ContractFunctionRevertedError);
-
-const isFailedExecution = (cause: unknown) => {
-  if (cause instanceof ContractFunctionRevertedError) {
-    // viem also wraps JSON-RPC internal errors (-32603) in this class:
-    // https://github.com/wevm/viem/blob/viem%402.33.0/src/utils/errors/getContractError.ts
-    return (
-      cause.raw?.startsWith("0x") || EVM_FAILURE.test(cause.reason ?? "")
-    );
-  }
-  if (cause instanceof RpcRequestError) return EVM_FAILURE.test(cause.details);
-  return (
-    cause instanceof ExecutionRevertedError ||
-    cause instanceof ContractTimeoutError
-  );
-};
+const isFailedExecution = (cause: unknown) =>
+  cause instanceof ExecutionRevertedError ||
+  cause instanceof ContractTimeoutError ||
+  (cause instanceof RpcRequestError && EVM_FAILURE.test(cause.details));
 
 const isUnusableArgument = (cause: unknown) =>
   cause instanceof AbiEncodingBytesSizeMismatchError ||
   cause instanceof IntegerOutOfRangeError ||
   cause instanceof InvalidAddressError;
 
-export const isContractFailure = (error: unknown): boolean =>
+export const isFailedCall = (error: unknown): boolean =>
   error instanceof BaseError &&
-  (isUnreadableAnswer(error) ||
-    error.walk(
-      (cause) => isFailedExecution(cause) || isUnusableArgument(cause)
-    ) !== null);
+  error.walk(
+    (cause) => isFailedExecution(cause) || isUnusableArgument(cause)
+  ) !== null;
+
+export const mayComeFromAnotherRead = (error: unknown): boolean =>
+  isFailedCall(error) || isTimeout(error);
+
+export const isContractFailure = (error: unknown): boolean =>
+  error instanceof ContractFunctionExecutionError
+    ? !(error.cause instanceof RpcFailure)
+    : isFailedCall(error);

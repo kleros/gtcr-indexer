@@ -107,6 +107,43 @@ describe("Which failed reads use the fallback", () => {
     );
   });
 
+  describe("for a -32603 error", () => {
+    const answersWith = (message: string, data?: string) => {
+      chain.reads.submissionBaseDeposit = () => DEPOSIT;
+      chain.outage = (batch) => ({
+        answers: batch.map(({ id }) => ({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32603, message, data },
+        })),
+      });
+    };
+
+    for (const block of [BLOCK_BEFORE_MULTICALL, FIRST_BLOCK]) {
+      for (const data of ["0x", "0x1234"]) {
+        it(`stops for "Internal error" with data ${data} at block ${block}`, async () => {
+          answersWith("Internal error", data);
+
+          expect(await stops(() => readDeposit(block))).to.equal(true);
+        });
+      }
+
+      it(`stops when every call times out at block ${block}`, async () => {
+        answersWith("request timed out");
+
+        expect(await stops(() => readDeposit(block))).to.equal(true);
+      });
+
+      for (const data of [undefined, "0x"]) {
+        it(`uses it for "execution reverted" with data ${data} at block ${block}`, async () => {
+          answersWith("execution reverted", data);
+
+          expect(await readDeposit(block)).to.equal(0n);
+        });
+      }
+    }
+  });
+
   describe("for a read that takes too long", () => {
     const realFetch = globalThis.fetch;
     const realSetTimeout = globalThis.setTimeout;
@@ -162,6 +199,13 @@ describe("Which failed reads use the fallback", () => {
         expect(await readDepositAndCost()).to.deep.equal([DEPOSIT, 0n]);
       });
     }
+
+    it("uses it for that read only when a -32603 error reports the timeout", async () => {
+      chain.reads.arbitrationCost = () =>
+        failsWholeCall(-32603, "request timed out");
+
+      expect(await readDepositAndCost()).to.deep.equal([DEPOSIT, 0n]);
+    });
 
     it("uses it for that read only when the RPC does not answer it", async () => {
       const selector = toFunctionSelector("arbitrationCost(bytes)").slice(2);

@@ -1,8 +1,10 @@
 import { chain, resetChain } from "./helpers/chain";
 import { expect } from "chai";
 import { TestHelpers } from "generated";
-import { createPublicClient, custom, parseAbi } from "viem";
+import { parseAbi } from "viem";
+import { getClient } from "../src/utils/client";
 import { readContractOr } from "../src/utils/contract/readContractOr";
+import { restoreWaits, speedUpRetryWaits } from "./helpers/waits";
 
 const { MockDb, LightGTCRFactory, LightGeneralizedTCR, Addresses } =
   TestHelpers;
@@ -176,41 +178,50 @@ describe("Contract reads", () => {
 });
 
 describe("readContractOr", () => {
+  const REQUESTS_PER_READ = 16;
+
+  beforeEach(() => {
+    resetChain();
+    chain.reads.submissionBaseDeposit = () => 5n;
+    speedUpRetryWaits();
+  });
+
+  afterEach(restoreWaits);
+
   const readAfter = async (error: { code: number; message: string }) => {
-    let failures = 1;
-    const client = createPublicClient({
-      transport: custom(
-        {
-          request: async () => {
-            if (failures-- > 0) throw error;
-            return "0x" + "5".padStart(64, "0");
-          },
-        },
-        { retryCount: 0 }
-      ),
-    });
-    return readContractOr(
+    let failures = REQUESTS_PER_READ;
+    chain.outage = (batch) =>
+      failures-- > 0
+        ? { answers: batch.map(({ id }) => ({ jsonrpc: "2.0", id, error })) }
+        : undefined;
+    let reads = 0;
+    const result = await readContractOr(
       0n,
-      () =>
-        client.readContract({
+      () => {
+        reads++;
+        return getClient(100).readContract({
           address: registryID as `0x${string}`,
-          abi: parseAbi(["function deposit() view returns (uint256)"]),
-          functionName: "deposit",
-        }),
+          abi: parseAbi([
+            "function submissionBaseDeposit() view returns (uint256)",
+          ]),
+          functionName: "submissionBaseDeposit",
+          blockNumber: 20_000_000n,
+        });
+      },
       () => {}
     );
+    return { result, reads };
   };
 
   it("retries an RPC internal error, which viem reports as a revert", async () => {
-    const result = await readAfter({ code: -32603, message: "Internal error" });
-    expect(result).to.equal(5n);
+    expect(
+      await readAfter({ code: -32603, message: "Internal error" })
+    ).to.deep.equal({ result: 5n, reads: 2 });
   });
 
   it("uses the fallback for a revert outside multicall", async () => {
-    const result = await readAfter({
-      code: -32000,
-      message: "execution reverted",
-    });
-    expect(result).to.equal(0n);
+    expect(
+      await readAfter({ code: -32000, message: "execution reverted" })
+    ).to.deep.equal({ result: 0n, reads: 1 });
   });
 });

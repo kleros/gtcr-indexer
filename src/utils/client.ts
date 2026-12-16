@@ -15,8 +15,10 @@ import { call } from "viem/actions";
 import { chains } from "../constants";
 import {
   ContractTimeoutError,
-  isContractFailure,
+  isFailedCall,
   isTimeout,
+  mayComeFromAnotherRead,
+  RpcFailure,
 } from "./contract/isContractFailure";
 import { limitConcurrency } from "./limitConcurrency";
 
@@ -64,7 +66,7 @@ const readAlone = async (
     try {
       return await whenSingleReadIsFree(() => callOrThrow(client, args));
     } catch (error) {
-      if (isContractFailure(error)) throw error;
+      if (isFailedCall(error)) throw error;
       if (isTimeout(error)) {
         await whenSingleReadIsFree(() => callOrThrow(client, emptyMulticall));
         timeouts++;
@@ -107,15 +109,17 @@ const clients = chains.reduce<Record<number, PublicClient>>((acc, chain) => {
     .extend((client) => ({
       call: async (args: CallParameters) => {
         try {
-          return await callOrThrow(client, args);
+          return await callOrThrow(client, args).catch((error) => {
+            if (!mayComeFromAnotherRead(error)) throw error;
+            const emptyMulticall = {
+              to: chain.contracts.multicall3.address,
+              data: emptyMulticallData,
+              blockNumber: args.blockNumber,
+            };
+            return readAlone(oneReadPerRequest, emptyMulticall, args);
+          });
         } catch (error) {
-          if (!isContractFailure(error) && !isTimeout(error)) throw error;
-          const emptyMulticall = {
-            to: chain.contracts.multicall3.address,
-            data: emptyMulticallData,
-            blockNumber: args.blockNumber,
-          };
-          return readAlone(oneReadPerRequest, emptyMulticall, args);
+          throw isFailedCall(error) ? error : new RpcFailure(error);
         }
       },
     }))
