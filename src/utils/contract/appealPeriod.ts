@@ -2,7 +2,7 @@ import { ZERO } from "..";
 import { getClient } from "../client";
 import { getArbitratorContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
-import { readContractOr } from "./readContractOr";
+import { readUntrustedContractOr } from "./readContractOr";
 
 export const appealPeriod = experimental_createEffect(
   {
@@ -25,7 +25,7 @@ export const appealPeriod = experimental_createEffect(
     const client = getClient(chainId);
 
     // appealPeriodStart, appealPeriodEnd
-    const result = await readContractOr<readonly [bigint, bigint]>(
+    const result = await readUntrustedContractOr<readonly [bigint, bigint]>(
       [ZERO, ZERO],
       () =>
         client.readContract({

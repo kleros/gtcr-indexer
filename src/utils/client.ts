@@ -1,4 +1,5 @@
 import {
+  Address,
   BaseError,
   CallExecutionError,
   CallParameters,
@@ -8,8 +9,10 @@ import {
   fallback,
   http,
   multicall3Abi,
+  parseAbi,
   publicActions,
   PublicClient,
+  zeroAddress,
 } from "viem";
 import { call } from "viem/actions";
 import { chains } from "../constants";
@@ -34,10 +37,33 @@ const RPCS = {
   11155111: [process.env.ENVIO_SEPOLIA_RPC_URL],
 };
 
-const emptyMulticallData = encodeFunctionData({
-  abi: multicall3Abi,
-  functionName: "aggregate3",
-  args: [[]],
+const BALANCE_ABI = parseAbi([
+  "function getEthBalance(address) view returns (uint256)",
+]);
+
+const balanceRead = (
+  multicall3: Address,
+  { to, blockNumber }: CallParameters
+): CallParameters => ({
+  to: multicall3,
+  data: encodeFunctionData({
+    abi: multicall3Abi,
+    functionName: "aggregate3",
+    args: [
+      [
+        {
+          target: multicall3,
+          allowFailure: true,
+          callData: encodeFunctionData({
+            abi: BALANCE_ABI,
+            functionName: "getEthBalance",
+            args: [to ?? zeroAddress],
+          }),
+        },
+      ],
+    ],
+  }),
+  blockNumber,
 });
 
 const batchSize = Number(process.env.ENVIO_RPC_BATCH_SIZE) || undefined;
@@ -58,7 +84,7 @@ const whenSingleReadIsFree = limitConcurrency(100);
 
 const readAlone = async (
   client: Client,
-  emptyMulticall: CallParameters,
+  readTrustedState: CallParameters,
   args: CallParameters
 ) => {
   let timeouts = 0;
@@ -68,7 +94,7 @@ const readAlone = async (
     } catch (error) {
       if (isFailedCall(error)) throw error;
       if (isTimeout(error)) {
-        await whenSingleReadIsFree(() => callOrThrow(client, emptyMulticall));
+        await whenSingleReadIsFree(() => callOrThrow(client, readTrustedState));
         timeouts++;
         if (timeouts > SINGLE_READ_DELAYS_MS.length) {
           throw new ContractTimeoutError(error);
@@ -111,12 +137,11 @@ const clients = chains.reduce<Record<number, PublicClient>>((acc, chain) => {
         try {
           return await callOrThrow(client, args).catch((error) => {
             if (!mayComeFromAnotherRead(error)) throw error;
-            const emptyMulticall = {
-              to: chain.contracts.multicall3.address,
-              data: emptyMulticallData,
-              blockNumber: args.blockNumber,
-            };
-            return readAlone(oneReadPerRequest, emptyMulticall, args);
+            return readAlone(
+              oneReadPerRequest,
+              balanceRead(chain.contracts.multicall3.address, args),
+              args
+            );
           });
         } catch (error) {
           throw isFailedCall(error) ? error : new RpcFailure(error);

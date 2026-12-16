@@ -2,7 +2,7 @@ import { ZERO } from "..";
 import { getClient } from "../client";
 import { getArbitratorContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
-import { readContractOr } from "./readContractOr";
+import { readUntrustedContractOr } from "./readContractOr";
 
 export const currentRuling = experimental_createEffect(
   {
@@ -22,7 +22,7 @@ export const currentRuling = experimental_createEffect(
     const client = getClient(chainId);
 
     // ruling
-    const result = await readContractOr<bigint>(
+    const result = await readUntrustedContractOr<bigint>(
       ZERO,
       () =>
         client.readContract({

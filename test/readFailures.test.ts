@@ -1,11 +1,18 @@
 import {
+  answer,
   chain,
   failsWholeCall,
   resetChain,
   revertsWith,
 } from "./helpers/chain";
 import { expect } from "chai";
-import { Hex, parseAbi, toFunctionSelector } from "viem";
+import {
+  encodeFunctionData,
+  Hex,
+  multicall3Abi,
+  parseAbi,
+  toFunctionSelector,
+} from "viem";
 import { getClient } from "../src/utils/client";
 import { readContractOr } from "../src/utils/contract/readContractOr";
 import { currentRuling } from "../src/utils/contract/currentRuling";
@@ -44,6 +51,9 @@ describe("Which failed reads use the fallback", () => {
       return true;
     }
   };
+
+  const stopReason = (read: Promise<unknown>) =>
+    read.then((stored) => `stored ${stored}`, String);
 
   it("repeats a read on its own after it fails in a shared multicall", async () => {
     let reads = 0;
@@ -228,16 +238,18 @@ describe("Which failed reads use the fallback", () => {
       globalThis.fetch = realFetch;
     });
 
+    const readCost = async () => {
+      const { output } = await runEffect(getArbitrationCost, {
+        contractAddress: arbitrator,
+        chainId: 100,
+        blockNumber: FIRST_BLOCK,
+        extraData: "0x",
+      });
+      return output;
+    };
+
     const readDepositAndCost = () =>
-      Promise.all([
-        readDeposit(FIRST_BLOCK),
-        runEffect(getArbitrationCost, {
-          contractAddress: arbitrator,
-          chainId: 100,
-          blockNumber: FIRST_BLOCK,
-          extraData: "0x",
-        }).then(({ output }) => output),
-      ]);
+      Promise.all([readDeposit(FIRST_BLOCK), readCost()]);
 
     const timesOut = (message = "execution aborted (timeout = 5s)") =>
       failsWholeCall(-32000, message);
@@ -306,6 +318,40 @@ describe("Which failed reads use the fallback", () => {
       });
 
       expect(await stops(() => readDeposit(FIRST_BLOCK))).to.equal(true);
+    });
+
+    it("stops when only the read from the list takes too long", async () => {
+      chain.reads.submissionBaseDeposit = () => timesOut();
+
+      expect(await stopReason(readDeposit(FIRST_BLOCK))).to.include(
+        "execution aborted (timeout = 5s)"
+      );
+    });
+
+    it("stops when the RPC is slow for every call that reads state", async () => {
+      const callsNothing = encodeFunctionData({
+        abi: multicall3Abi,
+        functionName: "aggregate3",
+        args: [[]],
+      });
+      chain.outage = (batch) => ({
+        answers: batch.map((call) =>
+          call.params[0].data === callsNothing
+            ? answer(call)
+            : {
+                jsonrpc: "2.0",
+                id: call.id,
+                error: {
+                  code: -32000,
+                  message: "execution aborted (timeout = 5s)",
+                },
+              }
+        ),
+      });
+
+      expect(await stopReason(readCost())).to.include(
+        "execution aborted (timeout = 5s)"
+      );
     });
 
     it("stops when only the first and the last attempt take too long", async () => {

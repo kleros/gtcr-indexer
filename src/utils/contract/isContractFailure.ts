@@ -32,6 +32,10 @@ export class RpcFailure extends Error {
   }
 }
 
+export const isSlowContract = (error: unknown): boolean =>
+  error instanceof BaseError &&
+  error.walk((cause) => cause instanceof ContractTimeoutError) !== null;
+
 export const isTimeout = (error: unknown): error is BaseError =>
   error instanceof BaseError &&
   error.walk(

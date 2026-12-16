@@ -3,7 +3,7 @@ import { getClient } from "../client";
 import { fitsCacheKey } from "../fitsCacheKey";
 import { getArbitratorContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
-import { readContractOr } from "./readContractOr";
+import { readUntrustedContractOr } from "./readContractOr";
 
 export const getArbitrationCost = experimental_createEffect(
   {
@@ -24,7 +24,7 @@ export const getArbitrationCost = experimental_createEffect(
     const client = getClient(chainId);
 
     // arbitrationCost
-    const result = await readContractOr<bigint>(
+    const result = await readUntrustedContractOr<bigint>(
       ZERO,
       () =>
         client.readContract({

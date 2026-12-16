@@ -1,17 +1,18 @@
-import { isContractFailure } from "./isContractFailure";
+import { isContractFailure, isSlowContract } from "./isContractFailure";
 
 const RETRY_DELAYS_MS = [1000, 2000, 4000];
 
-export async function readContractOr<T>(
+async function readOr<T>(
   fallback: T,
   read: () => Promise<T>,
-  onRejection: (error: unknown) => void
+  onRejection: (error: unknown) => void,
+  isRejection: (error: unknown) => boolean
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await read();
     } catch (error) {
-      if (isContractFailure(error)) {
+      if (isRejection(error)) {
         onRejection(error);
         return fallback;
       }
@@ -22,3 +23,21 @@ export async function readContractOr<T>(
     }
   }
 }
+
+export const readContractOr = <T>(
+  fallback: T,
+  read: () => Promise<T>,
+  onRejection: (error: unknown) => void
+) =>
+  readOr(
+    fallback,
+    read,
+    onRejection,
+    (error) => isContractFailure(error) && !isSlowContract(error)
+  );
+
+export const readUntrustedContractOr = <T>(
+  fallback: T,
+  read: () => Promise<T>,
+  onRejection: (error: unknown) => void
+) => readOr(fallback, read, onRejection, isContractFailure);
