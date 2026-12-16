@@ -24,6 +24,18 @@ export const fetchEvidenceData = experimental_createEffect(
     output: S.optional(evidenceSchema),
     cache: true,
   },
-  ({ input, context }) =>
-    tryFetchIpfsFile(input.ipfsHash, context, evidenceSchema)
+  async ({ input, context }) => {
+    const { ipfsHash } = input;
+
+    try {
+      return await tryFetchIpfsFile(ipfsHash, context, evidenceSchema);
+    } catch (err) {
+      if (err instanceof Error) {
+        context.log.error(`Error fetching Evidence Data: ${err.message}`);
+      }
+      // Don't cache failures, so a later run fetches again.
+      context.cache = false;
+      return undefined;
+    }
+  }
 );

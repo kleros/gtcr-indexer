@@ -11,7 +11,6 @@ import {
   REQUESTER_CODE,
 } from "../../utils";
 import { getItemInfo } from "../../utils/contract/getItemInfo";
-import { retryMissingItemMetadata } from "../helpers/itemMetadata";
 import { updateCounters } from "../helpers/updateCounters";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 
@@ -161,15 +160,7 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
         }
       }
 
-      // Registration often resolves days after NewItem, in a fresh effect batch.
-      const registrationAccepted =
-        request.requestType === "RegistrationRequested" &&
-        updatedItem.status === "Registered";
-      context.LItem.set(
-        registrationAccepted
-          ? await retryMissingItemMetadata(updatedItem, context)
-          : updatedItem
-      );
+      context.LItem.set(updatedItem);
       context.LRequest.set(updatedRequest);
     } catch (error) {
       if (error instanceof Error) {

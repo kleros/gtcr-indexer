@@ -15,8 +15,6 @@ const itemMetadataSchema = S.schema({
   ),
 });
 
-export type ItemMetadata = S.Infer<typeof itemMetadataSchema>;
-
 /**
  * Fetches Item's data from ipfs uri provided
  * @param ipfsHash CID of the ipfs file
@@ -32,6 +30,18 @@ export const fetchItemData = experimental_createEffect(
     output: S.optional(itemMetadataSchema),
     cache: true,
   },
-  ({ input, context }) =>
-    tryFetchIpfsFile(input.ipfsHash, context, itemMetadataSchema)
+  async ({ input, context }) => {
+    const { ipfsHash } = input;
+
+    try {
+      return await tryFetchIpfsFile(ipfsHash, context, itemMetadataSchema);
+    } catch (err) {
+      if (err instanceof Error) {
+        context.log.error(`Error fetching Item Metadata: ${err.message}`);
+      }
+      // Don't cache failures, so a later run fetches again.
+      context.cache = false;
+      return undefined;
+    }
+  }
 );
