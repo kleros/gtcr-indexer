@@ -287,6 +287,7 @@ IPFS fetching is handled through Envio's effect system with automatic caching an
 | `ENVIO_MAINNET_RPC_URL` | Ethereum Mainnet RPC endpoint | Yes      |
 | `ENVIO_SEPOLIA_RPC_URL` | Sepolia testnet RPC endpoint  | Yes      |
 | `ENVIO_KLEROS_CDN_LINK` | Kleros CDN for metadata       | Yes      |
+| `ENVIO_RPC_BATCH_SIZE`  | Most calls in one RPC request (default 1000). Free RPC plans may need 3 | No |
 
 ### Network Configuration
 

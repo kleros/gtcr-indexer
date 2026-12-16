@@ -160,6 +160,19 @@ describe("Contract reads", () => {
 
     expect(deposit()).to.equal(0n);
   });
+
+  it("never sends more calls per batch than ENVIO_RPC_BATCH_SIZE", async () => {
+    const events: Events = [];
+    for (let i = 0; i < 10; i++) {
+      block++;
+      events.push(...submit("0x" + `${i}`.repeat(64)));
+    }
+
+    db = await db.processEvents(events);
+
+    expect(chain.batchSizes.length).to.be.greaterThan(1);
+    expect(Math.max(...chain.batchSizes)).to.equal(3);
+  });
 });
 
 describe("readContractOr", () => {

@@ -13,12 +13,14 @@ const RPCS = {
   11155111: [process.env.ENVIO_SEPOLIA_RPC_URL],
 };
 
+const batchSize = Number(process.env.ENVIO_RPC_BATCH_SIZE) || undefined;
+
 const clients = chains.reduce<Record<number, PublicClient>>((acc, chain) => {
   acc[chain.id] = createPublicClient({
     chain,
     // TODO: provide more RPC's
     transport: fallback(
-      RPCS[chain.id].map((rpc) => http(rpc, { batch: true })),
+      RPCS[chain.id].map((rpc) => http(rpc, { batch: { batchSize } })),
       {
         retryCount: 7,
         retryDelay: 500,

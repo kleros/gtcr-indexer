@@ -80,4 +80,5 @@ const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
 process.env.ENVIO_GNOSIS_RPC_URL = url;
 process.env.ENVIO_GNOSIS_FALLBACK_RPC_URL = url;
+process.env.ENVIO_RPC_BATCH_SIZE = "3";
 process.env.ENVIO_KLEROS_CDN_LINK = `${url}/ipfs`;
