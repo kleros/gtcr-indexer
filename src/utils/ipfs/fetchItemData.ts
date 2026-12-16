@@ -15,6 +15,8 @@ const itemMetadataSchema = S.schema({
   ),
 });
 
+export type ItemMetadata = S.Infer<typeof itemMetadataSchema>;
+
 /**
  * Fetches Item's data from ipfs uri provided
  * @param ipfsHash CID of the ipfs file
