@@ -5,16 +5,18 @@ import {
   revertsWith,
 } from "./helpers/chain";
 import { expect } from "chai";
-import { Hex, parseAbi } from "viem";
+import { Hex, parseAbi, toFunctionSelector } from "viem";
 import { getClient } from "../src/utils/client";
 import { readContractOr } from "../src/utils/contract/readContractOr";
+import { getArbitrationCost } from "../src/utils/contract/getArbitrationCost";
 import { getSubmissionBaseDeposit } from "../src/utils/contract/getSubmissionBaseDeposit";
 import { runEffect } from "./helpers/effects";
-import { FIRST_BLOCK, list } from "./helpers/lightList";
+import { arbitrator, FIRST_BLOCK, list } from "./helpers/lightList";
 import { restoreWaits, speedUpRetryWaits } from "./helpers/waits";
 
 const BLOCK_BEFORE_MULTICALL = 20_000_000;
 const DEPOSIT = 5n;
+const RPC_URLS = 2;
 
 describe("Which failed reads use the fallback", () => {
   beforeEach(() => {
@@ -103,6 +105,106 @@ describe("Which failed reads use the fallback", () => {
     expect(await stops(() => readDeposit(BLOCK_BEFORE_MULTICALL))).to.equal(
       true
     );
+  });
+
+  describe("for a read that takes too long", () => {
+    const realFetch = globalThis.fetch;
+    const realSetTimeout = globalThis.setTimeout;
+
+    afterEach(() => {
+      globalThis.fetch = realFetch;
+    });
+
+    const readDepositAndCost = () =>
+      Promise.all([
+        readDeposit(FIRST_BLOCK),
+        runEffect(getArbitrationCost, {
+          contractAddress: arbitrator,
+          chainId: 100,
+          blockNumber: FIRST_BLOCK,
+          extraData: "0x",
+        }).then(({ output }) => output),
+      ]);
+
+    const timesOut = (message = "execution aborted (timeout = 5s)") =>
+      failsWholeCall(-32000, message);
+
+    const hangWhen = (isSlow: (body: string) => boolean) => {
+      globalThis.setTimeout = Object.assign(
+        (run: () => void, ms = 0, ...args: []) =>
+          realSetTimeout(run, ms / 100, ...args),
+        { __promisify__: realSetTimeout.__promisify__ }
+      );
+      globalThis.fetch = (url, init) =>
+        isSlow(String(init?.body))
+          ? new Promise((_, reject) =>
+              init?.signal?.addEventListener("abort", () =>
+                reject(Object.assign(new Error(), { name: "AbortError" }))
+              )
+            )
+          : realFetch(url, init);
+    };
+
+    beforeEach(() => {
+      chain.reads.submissionBaseDeposit = () => DEPOSIT;
+      chain.reads.arbitrationCost = () => 7n;
+    });
+
+    for (const message of [
+      "execution aborted (timeout = 5s)",
+      "execution timeout",
+      "request timed out",
+      "context deadline exceeded",
+    ]) {
+      it(`uses it for that read only when the RPC says "${message}"`, async () => {
+        chain.reads.arbitrationCost = () => timesOut(message);
+
+        expect(await readDepositAndCost()).to.deep.equal([DEPOSIT, 0n]);
+      });
+    }
+
+    it("uses it for that read only when the RPC does not answer it", async () => {
+      const selector = toFunctionSelector("arbitrationCost(bytes)").slice(2);
+      hangWhen((body) => body.includes(selector));
+
+      expect(await readDepositAndCost()).to.deep.equal([DEPOSIT, 0n]);
+    });
+
+    it("stops when the RPC answers no call in time", async () => {
+      hangWhen(() => true);
+
+      expect(await stops(() => readDeposit(FIRST_BLOCK))).to.equal(true);
+    });
+
+    it("stops when the RPC reports a timeout for every call", async () => {
+      chain.outage = (batch) => ({
+        answers: batch.map(({ id }) => ({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32000, message: "execution aborted (timeout = 5s)" },
+        })),
+      });
+
+      expect(await stops(() => readDeposit(FIRST_BLOCK))).to.equal(true);
+    });
+
+    it("stops when only the first and the last attempt take too long", async () => {
+      const limited = () => failsWholeCall(-32005, "limit exceeded");
+      const attempts = [timesOut, limited, limited, limited, limited, timesOut];
+      let reads = 0;
+      chain.reads.submissionBaseDeposit = () =>
+        attempts[Math.floor(reads++ / RPC_URLS) % attempts.length]();
+
+      expect(await stops(() => readDeposit(FIRST_BLOCK))).to.equal(true);
+    });
+
+    it("stores the true value when a later attempt is fast enough", async () => {
+      let reads = 0;
+      chain.reads.submissionBaseDeposit = () =>
+        reads++ < 5 ? timesOut() : DEPOSIT;
+
+      expect(await readDeposit(FIRST_BLOCK)).to.equal(DEPOSIT);
+    });
   });
 
   for (const [name, args] of [

@@ -4,14 +4,21 @@ import {
   CallParameters,
   Client,
   createClient,
+  encodeFunctionData,
   fallback,
   http,
+  multicall3Abi,
   publicActions,
   PublicClient,
 } from "viem";
 import { call } from "viem/actions";
 import { chains } from "../constants";
-import { isContractFailure } from "./contract/isContractFailure";
+import {
+  ContractTimeoutError,
+  isContractFailure,
+  isTimeout,
+} from "./contract/isContractFailure";
+import { limitConcurrency } from "./limitConcurrency";
 
 const RPCS = {
   1: [
@@ -24,6 +31,12 @@ const RPCS = {
   ],
   11155111: [process.env.ENVIO_SEPOLIA_RPC_URL],
 };
+
+const emptyMulticallData = encodeFunctionData({
+  abi: multicall3Abi,
+  functionName: "aggregate3",
+  args: [[]],
+});
 
 const batchSize = Number(process.env.ENVIO_RPC_BATCH_SIZE) || undefined;
 
@@ -38,8 +51,47 @@ const callOrThrow = async (client: Client, args: CallParameters) => {
   return answer;
 };
 
+const SINGLE_READ_DELAYS_MS = [500, 1000, 2000, 4000];
+const whenSingleReadIsFree = limitConcurrency(100);
+
+const readAlone = async (
+  client: Client,
+  emptyMulticall: CallParameters,
+  args: CallParameters
+) => {
+  let timeouts = 0;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await whenSingleReadIsFree(() => callOrThrow(client, args));
+    } catch (error) {
+      if (isContractFailure(error)) throw error;
+      if (isTimeout(error)) {
+        await whenSingleReadIsFree(() => callOrThrow(client, emptyMulticall));
+        timeouts++;
+        if (timeouts > SINGLE_READ_DELAYS_MS.length) {
+          throw new ContractTimeoutError(error);
+        }
+      }
+      if (attempt === SINGLE_READ_DELAYS_MS.length) throw error;
+      await new Promise((resolve) =>
+        setTimeout(resolve, SINGLE_READ_DELAYS_MS[attempt])
+      );
+    }
+  }
+};
+
 const clients = chains.reduce<Record<number, PublicClient>>((acc, chain) => {
-  const options = {
+  const oneReadPerRequest = createClient({
+    chain,
+    transport: fallback(
+      RPCS[chain.id].map((rpc) => http(rpc)),
+      { retryCount: 0 }
+    ),
+    ccipRead: false,
+    batch: { multicall: { batchSize: 1 } },
+  });
+
+  acc[chain.id] = createClient({
     chain,
     // TODO: provide more RPC's
     transport: fallback(
@@ -50,20 +102,20 @@ const clients = chains.reduce<Record<number, PublicClient>>((acc, chain) => {
       }
     ),
     ccipRead: false,
-  } as const;
-  const oneReadPerMulticall = createClient({
-    ...options,
-    batch: { multicall: { batchSize: 1 } },
-  });
-
-  acc[chain.id] = createClient({ ...options, batch: { multicall: true } })
+    batch: { multicall: true },
+  })
     .extend((client) => ({
       call: async (args: CallParameters) => {
         try {
           return await callOrThrow(client, args);
         } catch (error) {
-          if (!isContractFailure(error)) throw error;
-          return callOrThrow(oneReadPerMulticall, args);
+          if (!isContractFailure(error) && !isTimeout(error)) throw error;
+          const emptyMulticall = {
+            to: chain.contracts.multicall3.address,
+            data: emptyMulticallData,
+            blockNumber: args.blockNumber,
+          };
+          return readAlone(oneReadPerRequest, emptyMulticall, args);
         }
       },
     }))
