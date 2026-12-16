@@ -1,5 +1,17 @@
-import { createPublicClient, fallback, http, PublicClient } from "viem";
+import {
+  BaseError,
+  CallExecutionError,
+  CallParameters,
+  Client,
+  createClient,
+  fallback,
+  http,
+  publicActions,
+  PublicClient,
+} from "viem";
+import { call } from "viem/actions";
 import { chains } from "../constants";
+import { isContractFailure } from "./contract/isContractFailure";
 
 const RPCS = {
   1: [
@@ -15,8 +27,19 @@ const RPCS = {
 
 const batchSize = Number(process.env.ENVIO_RPC_BATCH_SIZE) || undefined;
 
+const callOrThrow = async (client: Client, args: CallParameters) => {
+  const answer = await call(client, args);
+  if (answer.data === null) {
+    throw new CallExecutionError(
+      new BaseError("The RPC answered the call with null."),
+      args
+    );
+  }
+  return answer;
+};
+
 const clients = chains.reduce<Record<number, PublicClient>>((acc, chain) => {
-  acc[chain.id] = createPublicClient({
+  const options = {
     chain,
     // TODO: provide more RPC's
     transport: fallback(
@@ -26,10 +49,25 @@ const clients = chains.reduce<Record<number, PublicClient>>((acc, chain) => {
         retryDelay: 500,
       }
     ),
-    batch: {
-      multicall: true,
-    },
+    ccipRead: false,
+  } as const;
+  const oneReadPerMulticall = createClient({
+    ...options,
+    batch: { multicall: { batchSize: 1 } },
   });
+
+  acc[chain.id] = createClient({ ...options, batch: { multicall: true } })
+    .extend((client) => ({
+      call: async (args: CallParameters) => {
+        try {
+          return await callOrThrow(client, args);
+        } catch (error) {
+          if (!isContractFailure(error)) throw error;
+          return callOrThrow(oneReadPerMulticall, args);
+        }
+      },
+    }))
+    .extend(publicActions);
   return acc;
 }, {});
 
