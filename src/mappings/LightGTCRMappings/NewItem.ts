@@ -14,9 +14,6 @@ import { fetchItemData } from "../../utils/ipfs/fetchItemData";
 // If it was emitted via addItem, all the missing/wrong data regarding
 // things like submission time, arbitrator and deposit will be set in
 // handleRequestSubmitted.
-//
-// Accounting for items added or removed directly is done
-// inside handleStatusUpdated.
 LightGeneralizedTCR.NewItem.handlerWithLoader({
   loader: async ({ event, context }) => {
     const ipfsHash = extractPath(event.params._data);

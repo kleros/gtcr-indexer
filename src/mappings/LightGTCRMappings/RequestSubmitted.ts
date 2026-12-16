@@ -1,9 +1,10 @@
 import { LightGeneralizedTCR, LItem, LRequest } from "generated";
 import {
+  CLEARING_REQUESTED,
   getExtendedStatus,
-  getStatus,
   NONE,
   ONE,
+  REGISTERED,
   REGISTRATION_REQUESTED,
   ZERO,
   ZERO_ADDRESS,
@@ -78,7 +79,10 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
     const updatedItem: LItem = {
       ...item,
       numberOfRequests: item.numberOfRequests + ONE,
-      status: getStatus(itemInfo.status),
+      status:
+        item.status === REGISTERED
+          ? CLEARING_REQUESTED
+          : REGISTRATION_REQUESTED,
       latestRequester: event.transaction.from ?? ZERO_ADDRESS,
       latestRequestResolutionTime: ZERO,
       latestRequestSubmissionTime: BigInt(event.block.timestamp),

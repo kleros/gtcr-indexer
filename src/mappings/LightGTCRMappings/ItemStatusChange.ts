@@ -5,10 +5,10 @@ import {
   CLEARING_REQUESTED_CODE,
   getExtendedStatus,
   getFinalRuling,
-  getStatus,
   NO_RULING_CODE,
   ONE,
   REGISTERED,
+  REGISTRATION_REQUESTED,
   REGISTRATION_REQUESTED_CODE,
   REQUESTER_CODE,
 } from "../../utils";
@@ -46,30 +46,21 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
       return;
     }
 
-    // This handler is used to handle transactions to item statuses 0 and 1.
-    // All other status updates are handled elsewhere.
-    const itemInfo = await context.effect(getItemInfo, {
-      contractAddress: event.srcAddress,
-      chainId: event.chainId,
-      blockNumber: event.block.number,
-      itemID: event.params._itemID,
-    });
-
-    if (
-      itemInfo.status === REGISTRATION_REQUESTED_CODE ||
-      itemInfo.status === CLEARING_REQUESTED_CODE
-    ) {
-      // LRequest not yet resolved. No-op as changes are handled
-      // elsewhere.
-      return;
-    }
-
-    const requestIndex = itemInfo.numberOfRequests - ONE;
-    const requestID = graphItemID + "-" + requestIndex.toString();
-
-    const [item, registry, request, requestInfo] = await Promise.all([
+    const [item, registry, itemInfo] = await Promise.all([
       context.LItem.get(graphItemID),
       context.LRegistry.get(event.srcAddress.toLowerCase()),
+      context.effect(getItemInfo, {
+        contractAddress: event.srcAddress,
+        chainId: event.chainId,
+        blockNumber: event.block.number,
+        itemID: event.params._itemID,
+      }),
+    ]);
+
+    const requestIndex = (item ?? itemInfo).numberOfRequests - ONE;
+    const requestID = graphItemID + "-" + requestIndex.toString();
+
+    const [request, requestInfo] = await Promise.all([
       context.LRequest.get(requestID),
       context.effect(getRequestInfo, {
         contractAddress: event.srcAddress,
@@ -79,6 +70,11 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
         requestIndex,
       }),
     ]);
+
+    const isPending =
+      itemInfo.status === REGISTRATION_REQUESTED_CODE ||
+      itemInfo.status === CLEARING_REQUESTED_CODE;
+    if (isPending && !requestInfo.resolved) return;
 
     if (!item) {
       context.log.error(`LItem at graphItemID ${graphItemID} not found`);
@@ -93,9 +89,14 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
       return;
     }
 
+    const succeeded =
+      !requestInfo.disputed || requestInfo.ruling === REQUESTER_CODE;
+    const adds = request.requestType === REGISTRATION_REQUESTED;
+    const status = adds === succeeded ? REGISTERED : ABSENT;
+
     // We take the previous and new extended statuses for accounting purposes.
     const previousStatus = getExtendedStatus(item.disputed, item.status);
-    const newStatus = getExtendedStatus(false, getStatus(itemInfo.status));
+    const newStatus = getExtendedStatus(false, status);
     if (previousStatus !== newStatus) {
       updateCounters(previousStatus, newStatus, registry, context);
     }
@@ -103,7 +104,7 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
     const updatedItem: LItem = {
       ...item,
       disputed: false,
-      status: getStatus(itemInfo.status),
+      status,
       latestRequestResolutionTime: BigInt(event.block.timestamp),
     };
 
