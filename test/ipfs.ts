@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import axios from "axios";
+import { EffectContext, S } from "envio";
+import { fallbackGateways, tryFetchIpfsFile } from "../src/utils/ipfs";
+import { fetchItemData } from "../src/utils/ipfs/fetchItemData";
+import { fetchEvidenceData } from "../src/utils/ipfs/fetchEvidenceData";
+import { fetchRegistryMetadata } from "../src/utils/ipfs/fetchRegistryMetadata";
+
+const log = { warn() {}, error() {}, info() {}, debug() {} };
+const env = (name: string, value: string | undefined) => {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+};
+
+describe("IPFS gateways", () => {
+  const adapter = axios.defaults.adapter;
+  const cdn = process.env.ENVIO_KLEROS_CDN_LINK;
+  const fallbacks = process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
+  const schema = S.schema({ title: S.optional(S.string) });
+  const context: EffectContext = {
+    log,
+    cache: true,
+    effect: async () => assert.fail("Unexpected nested effect"),
+  };
+
+  beforeEach(() => {
+    process.env.ENVIO_KLEROS_CDN_LINK = "https://cdn.example/ipfs";
+    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "https://fallback.example/ipfs";
+  });
+  afterEach(() => {
+    axios.defaults.adapter = adapter;
+    env("ENVIO_KLEROS_CDN_LINK", cdn);
+    env("ENVIO_IPFS_FALLBACK_GATEWAYS", fallbacks);
+  });
+
+  // From kleros/gtcr-indexer#11 by lovon-spec.
+  const errors = { HTML: "<html/>", JSON: { error: "bad gateway" } };
+  for (const [kind, invalid] of Object.entries(errors)) {
+    it(`falls back with a fresh deadline on HTTP 200 ${kind} errors`, async () => {
+      const signals: unknown[] = [];
+      axios.defaults.adapter = async (config) => {
+        signals.push(config.signal);
+        const data =
+          config.url === "https://fallback.example/ipfs/cid" ? { title: "OK" } : invalid;
+        return { config, data, headers: {}, status: 200, statusText: "OK" };
+      };
+      const result = await tryFetchIpfsFile("cid", context, schema);
+      assert.deepEqual(result, { title: "OK" });
+      assert.equal(signals.length, 2);
+      assert.ok(signals.every((signal) => signal instanceof AbortSignal));
+      assert.notEqual(signals[0], signals[1]);
+    });
+  }
+
+  it("throws when no gateway returns valid metadata", async () => {
+    axios.defaults.adapter = async () => {
+      throw new axios.AxiosError("504", "ERR_BAD_RESPONSE");
+    };
+    await assert.rejects(tryFetchIpfsFile("cid", context, schema), /any IPFS gateway/);
+  });
+});
+
+describe("IPFS effects", () => {
+  const adapter = axios.defaults.adapter;
+  const cdn = process.env.ENVIO_KLEROS_CDN_LINK;
+  const fallbacks = process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
+
+  beforeEach(() => {
+    process.env.ENVIO_KLEROS_CDN_LINK = "https://cdn.example/ipfs";
+    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "";
+  });
+  afterEach(() => {
+    axios.defaults.adapter = adapter;
+    env("ENVIO_KLEROS_CDN_LINK", cdn);
+    env("ENVIO_IPFS_FALLBACK_GATEWAYS", fallbacks);
+  });
+
+  const effects = { fetchItemData, fetchEvidenceData, fetchRegistryMetadata };
+  for (const [name, effect] of Object.entries(effects)) {
+    // The effect's handler and output schema, as Envio uses them.
+    const { handler, output } = effect as any;
+
+    it(`${name} does not cache a failure`, async () => {
+      axios.defaults.adapter = async () => {
+        throw new axios.AxiosError("504", "ERR_BAD_RESPONSE");
+      };
+      const context = { cache: true, log };
+      assert.equal(await handler({ input: { ipfsHash: "cid" }, context }), undefined);
+      assert.equal(context.cache, false);
+    });
+
+    it(`${name} fetches again a null cached by earlier versions`, () => {
+      // Envio drops a cached output that no longer matches the output schema
+      // and calls the effect again.
+      assert.throws(() => S.parseOrThrow(null, output));
+    });
+  }
+
+  it("fetchItemData caches a success", async () => {
+    const metadata = {
+      columns: [{ label: "Name", description: "d", type: "text", isIdentifier: true }],
+      values: { Name: "YES" },
+    };
+    axios.defaults.adapter = async (config) => ({
+      config,
+      data: metadata,
+      headers: {},
+      status: 200,
+      statusText: "OK",
+    });
+    const context = { cache: true, log };
+    const result = await (fetchItemData as any).handler({ input: { ipfsHash: "cid" }, context });
+    assert.equal(result.values.Name, "YES");
+    assert.equal(context.cache, true);
+  });
+});
+
+describe("fallbackGateways", () => {
+  const configured = process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
+  afterEach(() => env("ENVIO_IPFS_FALLBACK_GATEWAYS", configured));
+
+  it("defaults to a gateway that still serves server requests", () => {
+    delete process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
+    assert.deepEqual(fallbackGateways(), ["https://gateway.pinata.cloud/ipfs"]);
+  });
+
+  it("reads a comma-separated list, and an empty value turns fallbacks off", () => {
+    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = " https://a.example/ipfs/ ,https://b.example/ipfs";
+    assert.deepEqual(fallbackGateways(), ["https://a.example/ipfs", "https://b.example/ipfs"]);
+    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "";
+    assert.deepEqual(fallbackGateways(), []);
+  });
+});

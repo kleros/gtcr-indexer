@@ -1,7 +1,10 @@
 import { LightGeneralizedTCR, LItem } from "generated";
 import { extractPath, ZERO, ZERO_ADDRESS } from "../../utils";
 import { fetchItemData } from "../../utils/ipfs/fetchItemData";
-import { withItemMetadata } from "../helpers/itemMetadata";
+import {
+  recordMissingItemMetadata,
+  withItemMetadata,
+} from "../helpers/itemMetadata";
 
 // We assume this is an item added via addItemDirectly and care
 // only about saving the item json data.
@@ -52,6 +55,8 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
 
     if (!itemMetadata) {
       context.LItem.set(item);
+      // Fetched again later, so search can find the item.
+      recordMissingItemMetadata(item, event.block.number, context);
       return;
     }
 

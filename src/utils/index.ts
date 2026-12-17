@@ -1,9 +1,12 @@
 /**
- * @description extracts the cid from ipfs strings starting with "/", "/ipfs", "ipfs/", or "ipfs::/"
+ * @description extracts the cid from ipfs strings starting with "/", "/ipfs", "ipfs/", "ipfs://", or "ipfs::/"
  * @param inputString the ipfs string
  * @returns returns the cid with path to file
  */
 export function extractPath(inputString: string): string {
+  if (inputString.startsWith("ipfs://"))
+    return inputString.replace("ipfs://", "");
+
   if (inputString.startsWith("ipfs/")) return inputString.replace("ipfs/", "");
 
   if (inputString.startsWith("/ipfs/"))

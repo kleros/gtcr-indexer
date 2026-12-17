@@ -1,16 +1,65 @@
-import type { ItemProp, LItem, loaderContext } from "generated";
+import type {
+  ItemProp,
+  LItem,
+  MissingItemMetadata,
+  loaderContext,
+} from "generated";
 import {
   extractPath,
   JSONValueToBool,
   JSONValueToMaybeString,
 } from "../../utils";
-import type { ItemMetadata } from "../../utils/ipfs/fetchItemData";
-import { refetchItemData } from "../../utils/ipfs/refetchItemData";
+import { fetchItemData, ItemMetadata } from "../../utils/ipfs/fetchItemData";
+
+// NewItem fetches an item's metadata once, seconds after submission. When that
+// fetch fails, the item is saved without properties or search keys, and
+// searches by name or address miss it. Such items are recorded as
+// MissingItemMetadata and fetched again: when one of their requests resolves,
+// and by a sweep that runs with live ItemStatusChange events, with a growing
+// delay between attempts.
+
+type Context = Pick<
+  loaderContext,
+  | "ItemProp"
+  | "LItem"
+  | "MissingItemMetadata"
+  | "MissingItemMetadataSweep"
+  | "effect"
+  | "log"
+>;
+
+/** Blocks per chain between sweeps, and before the first retry: about ten minutes. */
+export const SWEEP_INTERVAL_BLOCKS: Record<number, number> = {
+  1: 50,
+  100: 120,
+  11155111: 50,
+};
+
+/** The longest delay between attempts: about a day. Retries never stop. */
+const MAX_DELAY_SWEEPS = 144;
+
+/** The most items one sweep fetches, in parallel, so a sweep stays short. */
+export const MAX_FETCHES_PER_SWEEP = 10;
+
+/** Item data that names a file on IPFS, unlike test data written inline. */
+export function isIpfsPath(path: string): boolean {
+  return /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58})(\/|$)/.test(path);
+}
+
+export function nextAttemptBlock(
+  chainId: number,
+  blockNumber: number,
+  attempts: number
+): bigint {
+  const interval = SWEEP_INTERVAL_BLOCKS[chainId] ?? 120;
+  const sweeps = Math.min(2 ** (attempts - 1), MAX_DELAY_SWEEPS);
+  return BigInt(blockNumber + interval * sweeps);
+}
 
 /**
  * Saves the item's properties and returns the item with its search keys
- * (key0–key4 and keywords) filled in. Used by NewItem and by the refetch at
- * resolution, so both write the same properties and keys.
+ * (key0–key4 and keywords) filled in. NewItem and every later fetch use it,
+ * so they write the same properties and keys.
  */
 export function withItemMetadata(
   item: LItem,
@@ -61,41 +110,105 @@ export function withItemMetadata(
   return { ...item, key0, key1, key2, key3, key4, keywords };
 }
 
+/** Called by NewItem when the first fetch fails. */
+export function recordMissingItemMetadata(
+  item: LItem,
+  blockNumber: number,
+  context: Pick<loaderContext, "MissingItemMetadata">
+): void {
+  // Inline test data will never be on IPFS.
+  if (!isIpfsPath(extractPath(item.data))) return;
+  context.MissingItemMetadata.set({
+    id: item.id,
+    item_id: item.id,
+    chainId: item.chainId,
+    attempts: 1,
+    nextAttemptBlock: nextAttemptBlock(item.chainId, blockNumber, 1),
+  });
+}
+
 /**
- * NewItem fetches an item's metadata once, as the item is submitted. If that
- * fetch fails, the item is saved without properties or search keys, and
- * searches by name or address miss it. This fetches the metadata again for
- * such an item and fills them in. It returns the item unchanged when the item
- * already has properties or the fetch fails again.
+ * Fetches the metadata again for an item recorded as missing it. Returns the
+ * item with its properties and search keys filled in, or unchanged if it was
+ * not missing anything or the fetch failed again. The caller saves the item.
  */
 export async function refetchMissingItemMetadata(
   item: LItem,
-  context: Pick<loaderContext, "ItemProp" | "effect" | "log">
+  blockNumber: number,
+  context: Context,
+  entry?: MissingItemMetadata
 ): Promise<LItem> {
-  // An item with an identifier value already has its metadata. Only items
-  // whose keywords are still just the list address need a closer look.
-  if (item.keywords !== item.registryAddress) return item;
+  const missing = entry ?? (await context.MissingItemMetadata.get(item.id));
+  if (!missing) return item;
 
+  let metadata: ItemMetadata | undefined;
   try {
-    // Lists without identifier columns have bare keywords too, but they do
-    // have properties.
-    const props = await context.ItemProp.getWhere.item_id.eq(item.id);
-    if (props.length > 0) return item;
-
-    const metadata = await context.effect(refetchItemData, {
+    metadata = await context.effect(fetchItemData, {
       ipfsHash: extractPath(item.data),
     });
-    if (!metadata) return item;
-
-    context.log.info(`Recovered missing metadata for item ${item.id}`);
-    return withItemMetadata(item, metadata, context);
   } catch (error) {
     // Missing metadata must never stop the item's status from updating.
-    context.log.warn(
-      `Unable to recover metadata for item ${item.id}: ${
-        error instanceof Error ? error.message : error
-      }`
-    );
+    context.log.warn(`Refetching metadata for item ${item.id} failed: ${error}`);
+  }
+
+  if (!metadata) {
+    const attempts = missing.attempts + 1;
+    context.MissingItemMetadata.set({
+      ...missing,
+      attempts,
+      nextAttemptBlock: nextAttemptBlock(item.chainId, blockNumber, attempts),
+    });
     return item;
   }
+
+  context.MissingItemMetadata.deleteUnsafe(missing.id);
+  context.log.info(
+    `Recovered metadata for item ${item.id} after ${missing.attempts} failed ${
+      missing.attempts === 1 ? "attempt" : "attempts"
+    }`
+  );
+  return withItemMetadata(item, metadata, context);
+}
+
+/** Events older than this are from a resync catching up; they don't sweep. */
+const LIVE_EVENT_MAX_AGE_SECONDS = 60 * 60;
+
+/**
+ * Fetches again the items whose next attempt is due, at most once every
+ * SWEEP_INTERVAL_BLOCKS. Runs only on live events, so a full resync doesn't
+ * retry files that are gone for every past interval. Items that failed during
+ * a resync are swept once it reaches the chain head.
+ */
+export async function sweepMissingItemMetadata(
+  chainId: number,
+  blockNumber: number,
+  blockTimestamp: number,
+  context: Context,
+  now = Date.now() / 1000
+): Promise<void> {
+  if (now - blockTimestamp > LIVE_EVENT_MAX_AGE_SECONDS) return;
+
+  const interval = SWEEP_INTERVAL_BLOCKS[chainId] ?? 120;
+  const sweepId = chainId.toString();
+  const lastSweep = await context.MissingItemMetadataSweep.get(sweepId);
+  if (lastSweep && blockNumber < lastSweep.lastSweepBlock + interval) return;
+  context.MissingItemMetadataSweep.set({ id: sweepId, lastSweepBlock: blockNumber });
+
+  const entries = await context.MissingItemMetadata.getWhere.chainId.eq(chainId);
+  const due = entries
+    .filter((entry) => entry.nextAttemptBlock <= BigInt(blockNumber))
+    .sort((a, b) => (a.nextAttemptBlock < b.nextAttemptBlock ? -1 : 1))
+    .slice(0, MAX_FETCHES_PER_SWEEP);
+
+  await Promise.all(
+    due.map(async (entry) => {
+      const item = await context.LItem.get(entry.item_id);
+      if (!item) {
+        context.MissingItemMetadata.deleteUnsafe(entry.id);
+        return;
+      }
+      const updated = await refetchMissingItemMetadata(item, blockNumber, context, entry);
+      if (updated !== item) context.LItem.set(updated);
+    })
+  );
 }

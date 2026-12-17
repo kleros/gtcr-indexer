@@ -11,13 +11,27 @@ import {
   REQUESTER_CODE,
 } from "../../utils";
 import { getItemInfo } from "../../utils/contract/getItemInfo";
-import { refetchMissingItemMetadata } from "../helpers/itemMetadata";
+import {
+  refetchMissingItemMetadata,
+  sweepMissingItemMetadata,
+} from "../helpers/itemMetadata";
 import { updateCounters } from "../helpers/updateCounters";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 
 LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
   loader: async ({ event, context }) => {
     try {
+      // Light Curate's most frequent event drives the retries of items
+      // registered without metadata. Errors there must not stop this event.
+      await sweepMissingItemMetadata(
+        event.chainId,
+        event.block.number,
+        event.block.timestamp,
+        context
+      ).catch((error) =>
+        context.log.warn(`Sweeping missing item metadata failed: ${error}`)
+      );
+
       const graphItemID =
         event.params._itemID + "@" + event.srcAddress.toLowerCase();
 
@@ -87,14 +101,15 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
         context.LItem.set(
           await refetchMissingItemMetadata(
             { ...item, disputed: false, status: getStatus(itemInfo.status) },
+            event.block.number,
             context
           )
         );
         return;
       }
 
-      // If the metadata fetch at NewItem failed, try again now. Resolution
-      // usually comes days after submission, when the file is readable.
+      // If the metadata fetch at NewItem failed, try again now, without
+      // waiting for the next sweep.
       const updatedItem: LItem = await refetchMissingItemMetadata(
         {
           ...item,
@@ -102,6 +117,7 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
           status: getStatus(itemInfo.status),
           latestRequestResolutionTime: BigInt(event.block.timestamp),
         },
+        event.block.number,
         context
       );
 

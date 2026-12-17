@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
-import axios from "axios";
-import type { ItemProp, LItem } from "generated";
+import type { ItemProp, LItem, MissingItemMetadata } from "generated";
 import {
+  isIpfsPath,
+  MAX_FETCHES_PER_SWEEP,
+  nextAttemptBlock,
+  recordMissingItemMetadata,
   refetchMissingItemMetadata,
+  sweepMissingItemMetadata,
   withItemMetadata,
 } from "../src/mappings/helpers/itemMetadata";
-import { fallbackGateways } from "../src/utils/ipfs";
+import { extractPath } from "../src/utils";
 import type { ItemMetadata } from "../src/utils/ipfs/fetchItemData";
-import { refetchItemData } from "../src/utils/ipfs/refetchItemData";
 
 const registry = "0x66260c69d03837016d88c9877e61e08ef74c59f2";
+const CID = "QmPBGniRwzYN9T1U88svXfgzUXBFPXWokZoLc8ajaXBpLN";
 
 // The Address Tags entry that was registered without metadata (Balancer v2 —
 // FeeDistributor V2), trimmed to two identifiers and one plain column.
@@ -26,11 +30,11 @@ const metadata: ItemMetadata = {
   },
 };
 
-const blankItem = (): LItem => ({
-  id: `0x27c5@${registry}`,
+const blankItem = (n = 0, data = `/ipfs/${CID}`): LItem => ({
+  id: `0x${n.toString(16).padStart(4, "0")}@${registry}`,
   chainId: 100,
-  itemID: "0x27c5",
-  data: "/ipfs/QmPBGniRwzYN9T1U88svXfgzUXBFPXWokZoLc8ajaXBpLN",
+  itemID: `0x${n}`,
+  data,
   numberOfRequests: 1n,
   registry_id: registry,
   registryAddress: registry,
@@ -48,22 +52,56 @@ const blankItem = (): LItem => ({
   keywords: registry,
 });
 
+const entryFor = (item: LItem, attempts = 1, next = 0n): MissingItemMetadata => ({
+  id: item.id,
+  item_id: item.id,
+  chainId: item.chainId,
+  attempts,
+  nextAttemptBlock: next,
+});
+
+function table<T extends { id: string }>(rows: T[] = []) {
+  const map = new Map(rows.map((row) => [row.id, row]));
+  return {
+    map,
+    get: async (id: string) => map.get(id),
+    set: (row: T) => void map.set(row.id, row),
+    deleteUnsafe: (id: string) => void map.delete(id),
+  };
+}
+
 function fakeContext(
   options: {
-    existingProps?: ItemProp[];
+    items?: LItem[];
+    missing?: MissingItemMetadata[];
+    lastSweepBlock?: number;
     fetched?: ItemMetadata | undefined | Error;
   } = {}
 ) {
-  const existingProps = options.existingProps ?? [];
   // An explicit `fetched: undefined` is a failed fetch, not the default.
   const fetched = "fetched" in options ? options.fetched : metadata;
-  const saved: ItemProp[] = [];
+  const ItemProp = table<ItemProp>();
+  const LItem = table<LItem>(options.items);
+  const missing = table<MissingItemMetadata>(options.missing);
+  const sweeps = table<{ id: string; lastSweepBlock: number }>(
+    options.lastSweepBlock === undefined
+      ? []
+      : [{ id: "100", lastSweepBlock: options.lastSweepBlock }]
+  );
   const fetches: unknown[] = [];
   const context = {
-    ItemProp: {
-      set: (prop: ItemProp) => void saved.push(prop),
-      getWhere: { item_id: { eq: async () => existingProps } },
+    ItemProp,
+    LItem,
+    MissingItemMetadata: {
+      ...missing,
+      getWhere: {
+        chainId: {
+          eq: async (chainId: number) =>
+            [...missing.map.values()].filter((entry) => entry.chainId === chainId),
+        },
+      },
     },
+    MissingItemMetadataSweep: sweeps,
     effect: async (_effect: unknown, input: unknown) => {
       fetches.push(input);
       if (fetched instanceof Error) throw fetched;
@@ -71,12 +109,19 @@ function fakeContext(
     },
     log: { debug() {}, info() {}, warn() {}, error() {} },
   };
-  return { context: context as any, saved, fetches };
+  return {
+    context: context as any,
+    props: ItemProp.map,
+    items: LItem.map,
+    missing: missing.map,
+    sweeps: sweeps.map,
+    fetches,
+  };
 }
 
-describe("item metadata", () => {
+describe("withItemMetadata", () => {
   it("builds properties and search keys the way NewItem always has", () => {
-    const { context, saved } = fakeContext();
+    const { context, props } = fakeContext();
     const item = withItemMetadata(blankItem(), metadata, context);
 
     assert.equal(item.key0, "eip155:1:0xD3cf852898b21fc233251427c2DC93d3d604F3BB");
@@ -87,7 +132,7 @@ describe("item metadata", () => {
       `${registry} | eip155:1:0xD3cf852898b21fc233251427c2DC93d3d604F3BB | FeeDistributor V2`
     );
     assert.deepEqual(
-      saved.map((prop) => [prop.id, prop.value, prop.isIdentifier]),
+      [...props.values()].map((prop) => [prop.id, prop.value, prop.isIdentifier]),
       [
         [`${item.id}@Contract Address`, "eip155:1:0xD3cf852898b21fc233251427c2DC93d3d604F3BB", true],
         [`${item.id}@Public Name Tag`, "FeeDistributor V2", true],
@@ -95,30 +140,65 @@ describe("item metadata", () => {
       ]
     );
   });
+});
 
-  it("fetches the metadata again for an item that has none", async () => {
-    const { context, saved, fetches } = fakeContext();
-    const item = await refetchMissingItemMetadata(blankItem(), context);
-
-    assert.deepEqual(fetches, [{ ipfsHash: "QmPBGniRwzYN9T1U88svXfgzUXBFPXWokZoLc8ajaXBpLN" }]);
-    assert.equal(item.key1, "FeeDistributor V2");
-    assert.equal(saved.length, 3);
-    // Lifecycle fields set by the caller are kept.
-    assert.equal(item.status, "Registered");
+describe("IPFS paths", () => {
+  it("strips the ipfs:// prefix, like the other prefixes", () => {
+    assert.equal(extractPath(`ipfs://${CID}/item.json`), `${CID}/item.json`);
+    assert.equal(extractPath(`/ipfs/${CID}`), CID);
   });
 
-  it("leaves items that already have search keys alone, without a lookup", async () => {
-    const { context, fetches } = fakeContext();
-    const indexed = { ...blankItem(), key0: "x", keywords: `${registry} | x` };
-    assert.equal(await refetchMissingItemMetadata(indexed, context), indexed);
-    assert.equal(fetches.length, 0);
+  it("tells IPFS files from inline test data", () => {
+    assert.ok(isIpfsPath(CID));
+    assert.ok(isIpfsPath(`${CID}/item.json`));
+    assert.ok(isIpfsPath("bafybeiamoswixpx2qbaby2aw2tos5qxhyat2bcopm6fryywiuxsakbpxb4"));
+    assert.ok(!isIpfsPath('{"repo":"x","commit":"main"}'));
+    assert.ok(!isIpfsPath("dev-fe37899c2cbc2868/item.json"));
   });
+});
 
-  it("leaves items of lists without identifiers alone when they have properties", async () => {
-    const prop = { id: "p" } as ItemProp;
-    const { context, fetches } = fakeContext({ existingProps: [prop] });
+describe("recordMissingItemMetadata", () => {
+  it("records an item on IPFS for a retry about ten minutes later", () => {
+    const { context, missing } = fakeContext();
     const item = blankItem();
-    assert.equal(await refetchMissingItemMetadata(item, context), item);
+    recordMissingItemMetadata(item, 1000, context);
+    assert.deepEqual(missing.get(item.id), entryFor(item, 1, 1120n));
+  });
+
+  it("skips inline test data, which will never be on IPFS", () => {
+    const { context, missing } = fakeContext();
+    recordMissingItemMetadata(blankItem(0, '{"repo":"x"}'), 1000, context);
+    assert.equal(missing.size, 0);
+  });
+});
+
+describe("nextAttemptBlock", () => {
+  it("doubles the delay after each failure, up to about a day", () => {
+    assert.equal(nextAttemptBlock(100, 0, 1), 120n);
+    assert.equal(nextAttemptBlock(100, 0, 2), 240n);
+    assert.equal(nextAttemptBlock(100, 0, 5), 1920n);
+    assert.equal(nextAttemptBlock(100, 0, 30), 17280n);
+    assert.equal(nextAttemptBlock(1, 0, 1), 50n);
+  });
+});
+
+describe("refetchMissingItemMetadata", () => {
+  it("fills in the item and forgets the entry when the fetch succeeds", async () => {
+    const item = blankItem();
+    const { context, missing, props, fetches } = fakeContext({ missing: [entryFor(item)] });
+    const updated = await refetchMissingItemMetadata(item, 5000, context);
+
+    assert.deepEqual(fetches, [{ ipfsHash: CID }]);
+    assert.equal(updated.key1, "FeeDistributor V2");
+    assert.equal(updated.status, "Registered", "keeps the caller's lifecycle fields");
+    assert.equal(props.size, 3);
+    assert.equal(missing.size, 0);
+  });
+
+  it("doesn't fetch items that are not missing their metadata", async () => {
+    const { context, fetches } = fakeContext();
+    const item = blankItem();
+    assert.equal(await refetchMissingItemMetadata(item, 5000, context), item);
     assert.equal(fetches.length, 0);
   });
 
@@ -126,81 +206,66 @@ describe("item metadata", () => {
     ["fails again", undefined],
     ["throws", new Error("gateway down")],
   ] as const) {
-    it(`returns the item unchanged when the fetch ${name}`, async () => {
-      const { context, saved } = fakeContext({ fetched });
+    it(`backs off and returns the item unchanged when the fetch ${name}`, async () => {
       const item = blankItem();
-      assert.equal(await refetchMissingItemMetadata(item, context), item);
-      assert.equal(saved.length, 0);
+      const { context, missing, props } = fakeContext({ missing: [entryFor(item, 3)], fetched });
+      assert.equal(await refetchMissingItemMetadata(item, 5000, context), item);
+      assert.deepEqual(missing.get(item.id), entryFor(item, 4, 5000n + 120n * 8n));
+      assert.equal(props.size, 0);
     });
   }
 });
 
-describe("refetchItemData", () => {
-  const adapter = axios.defaults.adapter;
-  const cdn = process.env.ENVIO_KLEROS_CDN_LINK;
-  const fallbacks = process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
-  // The effect's handler, as Envio calls it.
-  const run = (refetchItemData as any).handler as (args: {
-    input: { ipfsHash: string };
-    context: { cache: boolean; log: object };
-  }) => Promise<ItemMetadata | undefined>;
-  const log = { debug() {}, info() {}, warn() {}, error() {} };
+describe("sweepMissingItemMetadata", () => {
+  const now = 1_800_000_000;
 
-  beforeEach(() => {
-    process.env.ENVIO_KLEROS_CDN_LINK = "https://cdn.example/ipfs";
-    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "https://fallback.example/ipfs";
-  });
-  afterEach(() => {
-    axios.defaults.adapter = adapter;
-    const restore = (name: string, value: string | undefined) => {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    };
-    restore("ENVIO_KLEROS_CDN_LINK", cdn);
-    restore("ENVIO_IPFS_FALLBACK_GATEWAYS", fallbacks);
+  it("fetches the due items, oldest first, and saves the ones it recovers", async () => {
+    const items = Array.from({ length: MAX_FETCHES_PER_SWEEP + 3 }, (_, n) => blankItem(n));
+    const missing = items.map((item, n) => entryFor(item, 1, BigInt(9000 - n)));
+    const notDue = blankItem(99);
+    missing.push(entryFor(notDue, 1, 20_000n));
+    const { context, fetches, items: saved, sweeps } = fakeContext({
+      items: [...items, notDue],
+      missing,
+    });
+
+    await sweepMissingItemMetadata(100, 10_000, now - 5, context, now);
+
+    assert.equal(fetches.length, MAX_FETCHES_PER_SWEEP);
+    // The three with the latest nextAttemptBlock wait for the next sweep.
+    assert.equal(saved.get(items[0].id)!.key0, items[0].key0);
+    assert.equal(saved.get(items[12].id)!.key1, "FeeDistributor V2");
+    assert.equal(saved.get(notDue.id)!.key0, undefined);
+    assert.deepEqual(sweeps.get("100"), { id: "100", lastSweepBlock: 10_000 });
   });
 
-  it("caches a success, falling back when the CDN fails", async () => {
-    const urls: string[] = [];
-    axios.defaults.adapter = async (config) => {
-      urls.push(config.url!);
-      if (config.url!.startsWith("https://cdn.example")) {
-        throw new axios.AxiosError("504", "ERR_BAD_RESPONSE");
-      }
-      return { config, data: metadata, headers: {}, status: 200, statusText: "OK" };
-    };
-    const context = { cache: true, log };
-    assert.deepEqual(await run({ input: { ipfsHash: "cid" }, context }), metadata);
-    assert.deepEqual(urls, ["https://cdn.example/ipfs/cid", "https://fallback.example/ipfs/cid"]);
-    assert.equal(context.cache, true);
+  it("runs at most once every interval", async () => {
+    const item = blankItem();
+    const { context, fetches } = fakeContext({
+      items: [item],
+      missing: [entryFor(item)],
+      lastSweepBlock: 9_950,
+    });
+    await sweepMissingItemMetadata(100, 10_000, now, context, now);
+    assert.equal(fetches.length, 0);
+    await sweepMissingItemMetadata(100, 10_070, now, context, now);
+    assert.equal(fetches.length, 1);
   });
 
-  it("does not cache a failure, so the next attempt fetches again", async () => {
-    axios.defaults.adapter = async () => {
-      throw new axios.AxiosError("504", "ERR_BAD_RESPONSE");
-    };
-    const context = { cache: true, log };
-    assert.equal(await run({ input: { ipfsHash: "cid" }, context }), undefined);
-    assert.equal(context.cache, false);
-  });
-});
-
-describe("fallbackGateways", () => {
-  const configured = process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
-  afterEach(() => {
-    if (configured === undefined) delete process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
-    else process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = configured;
+  it("doesn't run while a resync is catching up", async () => {
+    const item = blankItem();
+    const { context, fetches, sweeps } = fakeContext({ items: [item], missing: [entryFor(item)] });
+    await sweepMissingItemMetadata(100, 10_000, now - 2 * 60 * 60, context, now);
+    assert.equal(fetches.length, 0);
+    assert.equal(sweeps.size, 0);
   });
 
-  it("defaults to a gateway that still serves server requests", () => {
-    delete process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
-    assert.deepEqual(fallbackGateways(), ["https://gateway.pinata.cloud/ipfs"]);
-  });
-
-  it("reads a comma-separated list, and an empty value turns fallbacks off", () => {
-    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = " https://a.example/ipfs/ ,https://b.example/ipfs";
-    assert.deepEqual(fallbackGateways(), ["https://a.example/ipfs", "https://b.example/ipfs"]);
-    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "";
-    assert.deepEqual(fallbackGateways(), []);
+  it("forgets entries whose item no longer exists", async () => {
+    const { context, missing, fetches } = fakeContext({
+      missing: [entryFor(blankItem())],
+    });
+    await sweepMissingItemMetadata(100, 10_000, now, context, now);
+    assert.equal(missing.size, 0);
+    assert.equal(fetches.length, 0);
   });
 });

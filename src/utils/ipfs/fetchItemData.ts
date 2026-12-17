@@ -28,23 +28,22 @@ export const fetchItemData = experimental_createEffect(
     input: {
       ipfsHash: S.string,
     },
-    output: S.union([itemMetadataSchema, null]),
+    // Rejects null, so failures cached by older versions are fetched again.
+    output: S.optional(itemMetadataSchema),
     cache: true,
   },
   async ({ input, context }) => {
     const { ipfsHash } = input;
 
     try {
-      const metadata = await tryFetchIpfsFile(ipfsHash, context);
-
-      const parsed = S.parseOrThrow(metadata, itemMetadataSchema);
-
-      return parsed;
+      return await tryFetchIpfsFile(ipfsHash, context, itemMetadataSchema);
     } catch (err) {
       if (err instanceof Error) {
         context.log.error(`Error fetching Item Metadata: ${err.message}`);
       }
-      return null;
+      // Don't cache failures, so a later run fetches again.
+      context.cache = false;
+      return undefined;
     }
   }
 );
