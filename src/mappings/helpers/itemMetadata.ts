@@ -76,7 +76,9 @@ export function withItemMetadata(
   const { columns, values } = metadata;
 
   let identifier = 0;
-  let keywords = item.keywords;
+  // From the list address, as NewItem starts it, so applying the metadata
+  // again never repeats the values.
+  let keywords = item.registryAddress;
   let key0, key1, key2, key3, key4;
 
   for (let i = 0; i < columns.length; i++) {
@@ -85,7 +87,7 @@ export function withItemMetadata(
 
     // We must account for items with missing fields.
     const checkedLabel = label
-      ? label.toString()
+      ? String(label)
       : "missing-label".concat(i.toString());
 
     const itemProp: ItemProp = {
@@ -107,8 +109,8 @@ export function withItemMetadata(
       identifier += 1;
     }
 
-    if (itemProp.isIdentifier && itemProp.value != null && item.keywords) {
-      keywords = (keywords as string) + " | " + (itemProp.value as string);
+    if (itemProp.isIdentifier && itemProp.value != null) {
+      keywords = keywords + " | " + itemProp.value;
     }
 
     context.ItemProp.set(itemProp);

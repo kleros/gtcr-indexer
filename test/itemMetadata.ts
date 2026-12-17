@@ -143,6 +143,30 @@ describe("withItemMetadata", () => {
   });
 });
 
+describe("withItemMetadata, applied again", () => {
+  it("doesn't repeat the search values", () => {
+    const { context } = fakeContext();
+    const once = withItemMetadata(blankItem(), metadata, context);
+    const twice = withItemMetadata(once, metadata, context);
+    assert.equal(twice.keywords, once.keywords);
+  });
+
+  it("saves odd labels and missing values as -, as NewItem always has", () => {
+    const { context, props } = fakeContext();
+    const odd = { columns: [{ label: 7, isIdentifier: true }, {}] } as unknown as ItemMetadata;
+    const item = withItemMetadata(blankItem(), odd, context);
+    assert.deepEqual(
+      [...props.values()].map((prop) => [prop.id, prop.label, prop.value]),
+      [
+        [`${item.id}@7`, "7", "-"],
+        [`${item.id}@missing-label1`, "-", "-"],
+      ]
+    );
+    assert.equal(item.key0, "-");
+    assert.equal(item.keywords, `${registry} | -`);
+  });
+});
+
 describe("IPFS paths", () => {
   it("strips the ipfs:// prefix, like the other prefixes", () => {
     assert.equal(extractPath(`ipfs://${CID}/item.json`), `${CID}/item.json`);

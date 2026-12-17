@@ -112,6 +112,22 @@ describe("IPFS effects", () => {
     });
   });
 
+  it("fetchItemData accepts columns with odd or missing fields", () => {
+    // One malformed column must not leave the whole item without search keys.
+    const { itemMetadataSchema } = require("../src/utils/ipfs/fetchItemData");
+    const metadata = {
+      columns: [
+        { label: "Name", type: "text", isIdentifier: "true" },
+        { label: 7, description: null },
+        {},
+      ],
+    };
+    const parsed = S.parseOrThrow(metadata, itemMetadataSchema) as any;
+    assert.equal(parsed.columns.length, 3);
+    assert.equal(parsed.values, undefined);
+    assert.throws(() => S.parseOrThrow({ values: {} }, itemMetadataSchema));
+  });
+
   it("fetchItemData caches a success", async () => {
     const metadata = {
       columns: [{ label: "Name", description: "d", type: "text", isIdentifier: true }],

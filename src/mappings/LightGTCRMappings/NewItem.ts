@@ -61,6 +61,11 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
     }
 
     context.LItem.set(withItemMetadata(item, itemMetadata, context));
+    // The contract emits NewItem again when an item added directly is added
+    // again. An entry left from a failed first fetch must not be retried.
+    if (await context.MissingItemMetadata.get(graphItemID)) {
+      context.MissingItemMetadata.deleteUnsafe(graphItemID);
+    }
   },
   handler: async ({ event, context, loaderReturn }) => {},
 });

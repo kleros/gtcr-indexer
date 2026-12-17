@@ -108,18 +108,12 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
         return;
       }
 
-      // If the metadata fetch at NewItem failed, try again now, without
-      // waiting for the next sweep.
-      const updatedItem: LItem = await refetchMissingItemMetadata(
-        {
-          ...item,
-          disputed: false,
-          status: getStatus(itemInfo.status),
-          latestRequestResolutionTime: BigInt(event.block.timestamp),
-        },
-        event.block.number,
-        context
-      );
+      const updatedItem: LItem = {
+        ...item,
+        disputed: false,
+        status: getStatus(itemInfo.status),
+        latestRequestResolutionTime: BigInt(event.block.timestamp),
+      };
 
       const updatedRequest: LRequest = {
         ...request,
@@ -183,7 +177,12 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
         }
       }
 
-      context.LItem.set(updatedItem);
+      // If the metadata fetch at NewItem failed, try again now, without
+      // waiting for the next sweep. Last, so nothing after it can fail
+      // between forgetting the entry and saving the item.
+      context.LItem.set(
+        await refetchMissingItemMetadata(updatedItem, event.block.number, context)
+      );
       context.LRequest.set(updatedRequest);
     } catch (error) {
       if (error instanceof Error) {

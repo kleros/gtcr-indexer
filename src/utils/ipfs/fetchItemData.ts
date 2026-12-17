@@ -1,29 +1,31 @@
 import { experimental_createEffect, S } from "envio";
 import { tryFetchIpfsFile } from ".";
 
+// Any JSON value. An object or array is kept as {}: the mapping turns every
+// non-scalar into "-" (JSONValueToMaybeString) or false (JSONValueToBool).
+// (Envio's S has no unknown or json schema.)
+const anyJsonValue = S.union([
+  S.string,
+  S.number,
+  S.boolean,
+  S.bigint,
+  S.schema(null),
+  S.object(() => ({})),
+]);
+
+// Only the shape is required: an array of columns. A column field or value of
+// the wrong type, or missing, must not leave the whole item without
+// properties or search keys; the mapping already turns such fields into "-".
 export const itemMetadataSchema = S.schema({
   columns: S.array(
     S.schema({
-      label: S.string,
-      description: S.string,
-      isIdentifier: S.optional(S.boolean),
-      type: S.string,
+      label: S.optional(anyJsonValue),
+      description: S.optional(anyJsonValue),
+      isIdentifier: S.optional(anyJsonValue),
+      type: S.optional(anyJsonValue),
     })
   ),
-  // Any JSON value. Items store objects (e.g. image lists), arrays and nulls
-  // too; rejecting one would leave the whole item without properties or
-  // search keys. An object or array is kept as {}: JSONValueToMaybeString
-  // turns it into "-" either way. (Envio's S has no unknown or json schema.)
-  values: S.record(
-    S.union([
-      S.string,
-      S.number,
-      S.boolean,
-      S.bigint,
-      S.schema(null),
-      S.object(() => ({})),
-    ])
-  ),
+  values: S.optional(S.record(anyJsonValue)),
 });
 
 export type ItemMetadata = S.Infer<typeof itemMetadataSchema>;
