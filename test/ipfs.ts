@@ -96,6 +96,22 @@ describe("IPFS effects", () => {
     });
   }
 
+  it("fetchItemData accepts object, array and null values", () => {
+    // Registered items store image lists as objects, and some values are null.
+    const { itemMetadataSchema } = require("../src/utils/ipfs/fetchItemData");
+    const metadata = {
+      columns: [{ label: "Name", description: "d", type: "text", isIdentifier: true }],
+      values: { Name: "x", Images: { front: "/ipfs/Qm" }, Tags: ["a"], encryptedPayload: null },
+    };
+    assert.deepEqual((S.parseOrThrow(metadata, itemMetadataSchema) as any).values, {
+      Name: "x",
+      // Kept as {}: the indexer only turns them into "-".
+      Images: {},
+      Tags: {},
+      encryptedPayload: null,
+    });
+  });
+
   it("fetchItemData caches a success", async () => {
     const metadata = {
       columns: [{ label: "Name", description: "d", type: "text", isIdentifier: true }],

@@ -41,6 +41,13 @@ const MAX_DELAY_SWEEPS = 144;
 /** The most items one sweep fetches, in parallel, so a sweep stays short. */
 export const MAX_FETCHES_PER_SWEEP = 10;
 
+/**
+ * After this many failed attempts (about two weeks of retries), the sweep
+ * stops: the file is most likely gone from IPFS. A later status change of the
+ * item still tries again.
+ */
+export const MAX_SWEEP_ATTEMPTS = 20;
+
 /** Item data that names a file on IPFS, unlike test data written inline. */
 export function isIpfsPath(path: string): boolean {
   return /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58})(\/|$)/.test(path);
@@ -136,7 +143,19 @@ export async function refetchMissingItemMetadata(
   item: LItem,
   blockNumber: number,
   context: Context,
-  entry?: MissingItemMetadata
+  {
+    entry,
+    scheduleNextAttempt = false,
+  }: {
+    /** The item's entry, if the caller has it already. */
+    entry?: MissingItemMetadata;
+    /**
+     * Count a failure and push the next sweep back. Only the sweep does:
+     * within one batch, a second call for the same file returns the first
+     * call's failure without fetching, and must not count as an attempt.
+     */
+    scheduleNextAttempt?: boolean;
+  } = {}
 ): Promise<LItem> {
   const missing = entry ?? (await context.MissingItemMetadata.get(item.id));
   if (!missing) return item;
@@ -152,6 +171,7 @@ export async function refetchMissingItemMetadata(
   }
 
   if (!metadata) {
+    if (!scheduleNextAttempt) return item;
     const attempts = missing.attempts + 1;
     context.MissingItemMetadata.set({
       ...missing,
@@ -196,7 +216,11 @@ export async function sweepMissingItemMetadata(
 
   const entries = await context.MissingItemMetadata.getWhere.chainId.eq(chainId);
   const due = entries
-    .filter((entry) => entry.nextAttemptBlock <= BigInt(blockNumber))
+    .filter(
+      (entry) =>
+        entry.attempts < MAX_SWEEP_ATTEMPTS &&
+        entry.nextAttemptBlock <= BigInt(blockNumber)
+    )
     .sort((a, b) => (a.nextAttemptBlock < b.nextAttemptBlock ? -1 : 1))
     .slice(0, MAX_FETCHES_PER_SWEEP);
 
@@ -207,7 +231,10 @@ export async function sweepMissingItemMetadata(
         context.MissingItemMetadata.deleteUnsafe(entry.id);
         return;
       }
-      const updated = await refetchMissingItemMetadata(item, blockNumber, context, entry);
+      const updated = await refetchMissingItemMetadata(item, blockNumber, context, {
+        entry,
+        scheduleNextAttempt: true,
+      });
       if (updated !== item) context.LItem.set(updated);
     })
   );

@@ -3,6 +3,7 @@ import type { ItemProp, LItem, MissingItemMetadata } from "generated";
 import {
   isIpfsPath,
   MAX_FETCHES_PER_SWEEP,
+  MAX_SWEEP_ATTEMPTS,
   nextAttemptBlock,
   recordMissingItemMetadata,
   refetchMissingItemMetadata,
@@ -206,12 +207,25 @@ describe("refetchMissingItemMetadata", () => {
     ["fails again", undefined],
     ["throws", new Error("gateway down")],
   ] as const) {
-    it(`backs off and returns the item unchanged when the fetch ${name}`, async () => {
+    it(`backs off when a sweep's fetch ${name}`, async () => {
       const item = blankItem();
       const { context, missing, props } = fakeContext({ missing: [entryFor(item, 3)], fetched });
-      assert.equal(await refetchMissingItemMetadata(item, 5000, context), item);
+      const updated = await refetchMissingItemMetadata(item, 5000, context, {
+        scheduleNextAttempt: true,
+      });
+      assert.equal(updated, item);
       assert.deepEqual(missing.get(item.id), entryFor(item, 4, 5000n + 120n * 8n));
       assert.equal(props.size, 0);
+    });
+
+    it(`leaves the schedule alone when a resolution's fetch ${name}`, async () => {
+      // Within a batch, a second call returns the first call's failure
+      // without fetching: it must not count as an attempt.
+      const item = blankItem();
+      const entry = entryFor(item, 3, 7000n);
+      const { context, missing } = fakeContext({ missing: [entry], fetched });
+      assert.equal(await refetchMissingItemMetadata(item, 5000, context), item);
+      assert.deepEqual(missing.get(item.id), entry);
     });
   }
 });
@@ -258,6 +272,19 @@ describe("sweepMissingItemMetadata", () => {
     await sweepMissingItemMetadata(100, 10_000, now - 2 * 60 * 60, context, now);
     assert.equal(fetches.length, 0);
     assert.equal(sweeps.size, 0);
+  });
+
+  it("stops sweeping an item after MAX_SWEEP_ATTEMPTS failures", async () => {
+    const item = blankItem();
+    const { context, fetches } = fakeContext({
+      items: [item],
+      missing: [entryFor(item, MAX_SWEEP_ATTEMPTS, 0n)],
+    });
+    await sweepMissingItemMetadata(100, 10_000, now, context, now);
+    assert.equal(fetches.length, 0);
+    // A status change of the item still tries.
+    const updated = await refetchMissingItemMetadata(item, 10_000, context);
+    assert.equal(updated.key1, "FeeDistributor V2");
   });
 
   it("forgets entries whose item no longer exists", async () => {

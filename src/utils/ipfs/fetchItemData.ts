@@ -10,8 +10,19 @@ export const itemMetadataSchema = S.schema({
       type: S.string,
     })
   ),
+  // Any JSON value. Items store objects (e.g. image lists), arrays and nulls
+  // too; rejecting one would leave the whole item without properties or
+  // search keys. An object or array is kept as {}: JSONValueToMaybeString
+  // turns it into "-" either way. (Envio's S has no unknown or json schema.)
   values: S.record(
-    S.union([S.string, S.number, S.boolean, S.bigint, S.array, S.object])
+    S.union([
+      S.string,
+      S.number,
+      S.boolean,
+      S.bigint,
+      S.schema(null),
+      S.object(() => ({})),
+    ])
   ),
 });
 
