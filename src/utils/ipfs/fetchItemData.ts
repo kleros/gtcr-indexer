@@ -1,7 +1,7 @@
 import { experimental_createEffect, S } from "envio";
 import { tryFetchIpfsFile } from ".";
 
-const itemMetadataSchema = S.schema({
+export const itemMetadataSchema = S.schema({
   columns: S.array(
     S.schema({
       label: S.string,
@@ -14,6 +14,8 @@ const itemMetadataSchema = S.schema({
     S.union([S.string, S.number, S.boolean, S.bigint, S.array, S.object])
   ),
 });
+
+export type ItemMetadata = S.Infer<typeof itemMetadataSchema>;
 
 /**
  * Fetches Item's data from ipfs uri provided

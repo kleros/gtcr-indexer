@@ -29,14 +29,27 @@ async function fetchFromEndpoint(
   return null;
 }
 
+// Tried in order when the Kleros CDN fails. ipfs.io and dweb.link now answer
+// every server request with 429, and cloudflare-ipfs.com no longer resolves.
+const DEFAULT_FALLBACK_GATEWAYS = ["https://gateway.pinata.cloud/ipfs"];
+
+/** Comma-separated gateways in ENVIO_IPFS_FALLBACK_GATEWAYS replace the default. */
+export function fallbackGateways(): string[] {
+  const configured = process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
+  if (configured === undefined) return DEFAULT_FALLBACK_GATEWAYS;
+  return configured
+    .split(",")
+    .map((gateway) => gateway.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+}
+
 export async function tryFetchIpfsFile(
   tokenId: string,
   context: EffectContext
 ): Promise<JSON | null> {
   const endpoints = [
     process.env.ENVIO_KLEROS_CDN_LINK || "",
-    "https://cloudflare-ipfs.com/ipfs",
-    "https://ipfs.io/ipfs",
+    ...fallbackGateways(),
   ];
 
   for (const endpoint of endpoints) {

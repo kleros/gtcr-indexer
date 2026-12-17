@@ -11,6 +11,7 @@ import {
   REQUESTER_CODE,
 } from "../../utils";
 import { getItemInfo } from "../../utils/contract/getItemInfo";
+import { refetchMissingItemMetadata } from "../helpers/itemMetadata";
 import { updateCounters } from "../helpers/updateCounters";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 
@@ -83,20 +84,26 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
       if (event.params._updatedDirectly) {
         // Direct actions (e.g. addItemDirectly and removeItemDirectly)
         // don't involve any requests. Only the item is updated.
-        context.LItem.set({
-          ...item,
-          disputed: false,
-          status: getStatus(itemInfo.status),
-        });
+        context.LItem.set(
+          await refetchMissingItemMetadata(
+            { ...item, disputed: false, status: getStatus(itemInfo.status) },
+            context
+          )
+        );
         return;
       }
 
-      const updatedItem: LItem = {
-        ...item,
-        disputed: false,
-        status: getStatus(itemInfo.status),
-        latestRequestResolutionTime: BigInt(event.block.timestamp),
-      };
+      // If the metadata fetch at NewItem failed, try again now. Resolution
+      // usually comes days after submission, when the file is readable.
+      const updatedItem: LItem = await refetchMissingItemMetadata(
+        {
+          ...item,
+          disputed: false,
+          status: getStatus(itemInfo.status),
+          latestRequestResolutionTime: BigInt(event.block.timestamp),
+        },
+        context
+      );
 
       const updatedRequest: LRequest = {
         ...request,

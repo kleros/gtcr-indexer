@@ -287,6 +287,7 @@ IPFS fetching is handled through Envio's effect system with automatic caching an
 | `ENVIO_MAINNET_RPC_URL` | Ethereum Mainnet RPC endpoint | Yes      |
 | `ENVIO_SEPOLIA_RPC_URL` | Sepolia testnet RPC endpoint  | Yes      |
 | `ENVIO_KLEROS_CDN_LINK` | Kleros CDN for metadata       | Yes      |
+| `ENVIO_IPFS_FALLBACK_GATEWAYS` | Comma-separated IPFS gateways tried when the CDN fails (default: Pinata's public gateway; empty turns fallbacks off) | No |
 
 ### Network Configuration
 
