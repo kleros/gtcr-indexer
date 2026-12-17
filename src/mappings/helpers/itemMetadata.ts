@@ -35,7 +35,7 @@ export const SWEEP_INTERVAL_BLOCKS: Record<number, number> = {
   11155111: 50,
 };
 
-/** The longest delay between attempts: about a day. Retries never stop. */
+/** The longest delay between sweep attempts: about a day. */
 const MAX_DELAY_SWEEPS = 144;
 
 /** The most items one sweep fetches, in parallel, so a sweep stays short. */
