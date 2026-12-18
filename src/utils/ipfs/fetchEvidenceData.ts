@@ -1,5 +1,6 @@
 import { experimental_createEffect, S } from "envio";
-import { tryFetchIpfsFile } from ".";
+import { fitsCacheKey } from "../fitsCacheKey";
+import { keepUsableFields, tryFetchIpfsFile } from ".";
 
 const evidenceSchema = S.schema({
   title: S.optional(S.string),
@@ -26,12 +27,15 @@ export const fetchEvidenceData = experimental_createEffect(
   },
   async ({ input, context }) => {
     const { ipfsHash } = input;
+    if (!fitsCacheKey(ipfsHash)) context.cache = false;
 
     try {
-      return await tryFetchIpfsFile(ipfsHash, context, evidenceSchema);
+      return await tryFetchIpfsFile(ipfsHash, context, evidenceSchema, {
+        clean: (file) => keepUsableFields(file, (value) => typeof value === "string"),
+      });
     } catch (err) {
       if (err instanceof Error) {
-        context.log.error(`Error fetching Evidence Data: ${err.message}`);
+        context.log.warn(`Unusable evidence file ${ipfsHash}: ${err.message}`);
       }
       // Don't cache failures, so a later run fetches again.
       context.cache = false;

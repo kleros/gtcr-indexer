@@ -15,6 +15,7 @@ const httpsAgent = new https.Agent({
 // once, so they wait long enough for a slow gateway.
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 export const ITEM_REQUEST_TIMEOUT_MS = 15_000;
+const MAX_FILE_BYTES = 5_000_000;
 
 // Tried in order when the Kleros CDN fails. ipfs.io and dweb.link now answer
 // every server request with 429, and cloudflare-ipfs.com no longer resolves.
@@ -30,25 +31,70 @@ export function fallbackGateways(): string[] {
     .filter(Boolean);
 }
 
+const TEXT_POSTGRES_REFUSES = /[\u0000\ud800-\udfff]/gu;
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const toStorable = (text: string) => text.replace(TEXT_POSTGRES_REFUSES, "");
+
+const losesNameClash = (file: object, key: string) => {
+  const name = toStorable(key);
+  return name !== key && Object.prototype.hasOwnProperty.call(file, name);
+};
+
+export const withStorableKeys = (file: unknown): unknown =>
+  isRecord(file)
+    ? Object.fromEntries(
+        Object.entries(file)
+          .filter(([key]) => !losesNameClash(file, key))
+          .map(([key, value]) => [toStorable(key), value])
+      )
+    : file;
+
+export const keepUsableFields = (
+  file: unknown,
+  isUsable: (value: unknown, key: string) => boolean
+): unknown => {
+  const fields = withStorableKeys(file);
+  return isRecord(fields)
+    ? Object.fromEntries(
+        Object.entries(fields)
+          .filter(([key, value]) => isUsable(value, key))
+          .map(([key, value]) => [
+            key,
+            typeof value === "string" ? toStorable(value) : value,
+          ])
+      )
+    : fields;
+};
+
+export type FetchOptions = {
+  timeoutMs?: number;
+  /** Turns a downloaded file into one the schema and the database accept. */
+  clean?: (file: unknown) => unknown;
+};
+
 async function fetchFromEndpoint<T extends object>(
   endpoint: string,
   ipfsHash: string,
   context: EffectContext,
   schema: S.Schema<T>,
-  timeoutMs: number
+  { timeoutMs, clean }: Required<FetchOptions>
 ): Promise<T | null> {
   const url = `${endpoint}/${ipfsHash}`;
   try {
     const { data } = await axios.get<unknown>(url, {
       httpsAgent,
       signal: AbortSignal.timeout(timeoutMs),
+      maxContentLength: MAX_FILE_BYTES,
     });
 
     // A gateway can return HTML or an error object with HTTP 200. HTML fails
     // the schema. An object with none of the schema's fields is a gateway
     // error if it has an "error" key; otherwise it is a file that just lacks
     // them, which is saved as it is.
-    const parsed = S.parseOrThrow(data, schema);
+    const parsed = S.parseOrThrow(clean(data), schema);
     if (Object.values(parsed).some((value) => value !== undefined)) {
       return parsed;
     }
@@ -75,7 +121,10 @@ export async function tryFetchIpfsFile<T extends object>(
   ipfsHash: string,
   context: EffectContext,
   schema: S.Schema<T>,
-  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+  {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    clean = (file) => file,
+  }: FetchOptions = {}
 ): Promise<T> {
   const endpoints = [
     process.env.ENVIO_KLEROS_CDN_LINK || "",
@@ -93,7 +142,7 @@ export async function tryFetchIpfsFile<T extends object>(
       ipfsHash,
       context,
       schema,
-      timeoutMs
+      { timeoutMs, clean }
     );
     if (metadata) {
       return metadata;

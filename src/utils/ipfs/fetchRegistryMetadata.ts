@@ -1,5 +1,11 @@
 import { experimental_createEffect, S } from "envio";
-import { tryFetchIpfsFile } from ".";
+import { fitsCacheKey } from "../fitsCacheKey";
+import {
+  isRecord,
+  keepUsableFields,
+  tryFetchIpfsFile,
+  withStorableKeys,
+} from ".";
 
 const registryMetadataSchema = S.schema({
   metadata: S.optional(
@@ -16,6 +22,23 @@ const registryMetadataSchema = S.schema({
     })
   ),
 });
+
+const FLAGS = [
+  "isConnectedTCR",
+  "requireRemovalEvidence",
+  "isTCRofTcrs",
+  "relTcrDisabled",
+];
+
+const isUsable = (value: unknown, key: string) =>
+  typeof value === (FLAGS.includes(key) ? "boolean" : "string");
+
+const withUsableFields = (registry: unknown) => {
+  const file = withStorableKeys(registry);
+  return isRecord(file)
+    ? { metadata: keepUsableFields(file.metadata, isUsable) }
+    : file;
+};
 
 /**
  * Fetches Registry's metadata from ipfs uri provided
@@ -34,12 +57,15 @@ export const fetchRegistryMetadata = experimental_createEffect(
   },
   async ({ input, context }) => {
     const { ipfsHash } = input;
+    if (!fitsCacheKey(ipfsHash)) context.cache = false;
 
     try {
-      return await tryFetchIpfsFile(ipfsHash, context, registryMetadataSchema);
+      return await tryFetchIpfsFile(ipfsHash, context, registryMetadataSchema, {
+        clean: withUsableFields,
+      });
     } catch (err) {
       if (err instanceof Error) {
-        context.log.error(`Error fetching Registry Metadata: ${err.message}`);
+        context.log.warn(`Unusable registry file ${ipfsHash}: ${err.message}`);
       }
       // Don't cache failures, so a later run fetches again.
       context.cache = false;

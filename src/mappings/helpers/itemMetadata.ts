@@ -4,6 +4,7 @@ import type {
   MissingItemMetadata,
   loaderContext,
 } from "generated";
+import { keccak256, toBytes } from "viem";
 import {
   extractPath,
   JSONValueToBool,
@@ -62,6 +63,15 @@ export function isIpfsPath(path: string): boolean {
   );
 }
 
+const MAX_ID_BYTES = 2_600;
+
+const getItemPropID = (itemID: string, label: string) => {
+  const id = `${itemID}@${label}`;
+  return Buffer.byteLength(id) <= MAX_ID_BYTES
+    ? id
+    : `${itemID}#${keccak256(toBytes(label))}`;
+};
+
 export function nextAttemptBlock(
   chainId: number,
   blockNumber: number,
@@ -102,7 +112,7 @@ export function withItemMetadata(
         : "missing-label".concat(i.toString());
 
     const itemProp: ItemProp = {
-      id: item.id + "@" + checkedLabel,
+      id: getItemPropID(item.id, checkedLabel),
       label: JSONValueToMaybeString(label),
       value: JSONValueToMaybeString(values?.[checkedLabel]),
       itemType: JSONValueToMaybeString(col?.type),

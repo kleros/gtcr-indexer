@@ -1,7 +1,8 @@
 import { ZERO } from "..";
-import { getClient } from "../client";
+import { getUnbatchedClient } from "../client";
 import { getArbitratorContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
+import { readUntrustedContractOr } from "./readContractOr";
 
 export const currentRuling = experimental_createEffect(
   {
@@ -18,23 +19,25 @@ export const currentRuling = experimental_createEffect(
   async ({ input, context }) => {
     const { contractAddress, chainId, blockNumber, disputeID } = input;
     const arbitrator = getArbitratorContract(contractAddress);
-    const client = getClient(chainId);
+    const client = getUnbatchedClient(chainId);
 
     // ruling
-    let result: bigint;
-    try {
-      result = await client.readContract({
-        ...arbitrator,
-        functionName: "currentRuling",
-        blockNumber: BigInt(blockNumber),
-        args: [disputeID],
-      });
-    } catch (error) {
-      context.log.error(
-        `Error fetching currentRuling details from arbitrator : ${contractAddress}, disputeID: ${disputeID}, ${error}`
-      );
-      result = ZERO;
-    }
+    const result = await readUntrustedContractOr<bigint>(
+      ZERO,
+      () =>
+        client.readContract({
+          ...arbitrator,
+          functionName: "currentRuling",
+          blockNumber: BigInt(blockNumber),
+          args: [disputeID],
+        }),
+      (error) => {
+        context.cache = false;
+        context.log.error(
+          `Error fetching currentRuling details from arbitrator : ${contractAddress}, disputeID: ${disputeID}, ${error}`
+        );
+      }
+    );
 
     return result;
   }

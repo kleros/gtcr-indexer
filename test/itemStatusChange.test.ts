@@ -186,6 +186,24 @@ describe("ItemStatusChange", () => {
     assert.equal(db.entities.MissingItemMetadata.get(idOf(1)), undefined);
   });
 
+  it("adds an item with no requests directly and fills it in, without reading the contract", async () => {
+    client.readContract = async ({ functionName }: { functionName: string }) => {
+      throw new Error(`Unexpected contract read ${functionName}`);
+    };
+    const db = seed([1]).entities.LItem.set({
+      ...blankItem(1),
+      numberOfRequests: 0n,
+      status: "Absent",
+    });
+
+    const indexed = await statusChange(db, { direct: true, timestamp: 0 });
+
+    const item = indexed.entities.LItem.get(idOf(1))!;
+    assert.equal(item.status, "Registered");
+    assert.equal(item.key1, "FeeDistributor V2");
+    assert.equal(indexed.entities.MissingItemMetadata.get(idOf(1)), undefined);
+  });
+
   it("sweeps other items on a live event", async () => {
     const db = await statusChange(seed([2]));
     assert.equal(db.entities.LItem.get(idOf(2))!.key1, "FeeDistributor V2");

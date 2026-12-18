@@ -63,7 +63,7 @@ describe("IPFS gateways", () => {
             )
           );
     const started = Date.now();
-    assert.deepEqual(await tryFetchIpfsFile("cid", context, schema, 50), { title: "OK" });
+    assert.deepEqual(await tryFetchIpfsFile("cid", context, schema, { timeoutMs: 50 }), { title: "OK" });
     assert.ok(Date.now() - started < 1_000);
   });
 

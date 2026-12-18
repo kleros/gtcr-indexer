@@ -2,6 +2,7 @@ import { contractRegistrations } from "generated";
 import { ZERO_ADDRESS } from "..";
 import { getClient } from "../client";
 import { getLGTCRContract } from "./contracts";
+import { readContractOr } from "./readContractOr";
 
 export const getArbitrator = async ({
   input,
@@ -15,19 +16,19 @@ export const getArbitrator = async ({
   const client = getClient(chainId);
 
   // arbitrator
-  let result: `0x${string}`;
-  try {
-    result = await client.readContract({
-      ...lgtcr,
-      functionName: "arbitrator",
-      blockNumber: BigInt(blockNumber),
-    });
-  } catch (error) {
-    context.log.error(
-      `Error fetching arbitrator info: ${contractAddress}, ${error}`
-    );
-    result = ZERO_ADDRESS;
-  }
+  const result = await readContractOr<`0x${string}`>(
+    ZERO_ADDRESS,
+    () =>
+      client.readContract({
+        ...lgtcr,
+        functionName: "arbitrator",
+        blockNumber: BigInt(blockNumber),
+      }),
+    (error) =>
+      context.log.error(
+        `Error fetching arbitrator info: ${contractAddress}, ${error}`
+      )
+  );
 
   return result;
 };

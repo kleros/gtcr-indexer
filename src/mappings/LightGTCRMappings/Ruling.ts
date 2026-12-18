@@ -4,15 +4,15 @@ import { ONE } from "../../utils";
 
 LightGeneralizedTCR.Ruling.handlerWithLoader({
   loader: async ({ event, context }) => {
-    try {
-      const itemID = await context.effect(arbitratorDisputeIDToItemID, {
-        contractAddress: event.srcAddress,
-        chainId: event.chainId,
-        blockNumber: event.block.number,
-        arbitrator: event.params._arbitrator,
-        disputeID: event.params._disputeID,
-      });
+    const itemID = await context.effect(arbitratorDisputeIDToItemID, {
+      contractAddress: event.srcAddress,
+      chainId: event.chainId,
+      blockNumber: event.block.number,
+      arbitrator: event.params._arbitrator,
+      disputeID: event.params._disputeID,
+    });
 
+    try {
       const graphItemID = itemID + "@" + event.srcAddress.toLowerCase();
 
       const item = await context.LItem.getOrThrow(graphItemID);

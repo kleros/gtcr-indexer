@@ -1,7 +1,8 @@
 import { ZERO } from "..";
-import { getClient } from "../client";
+import { getUnbatchedClient } from "../client";
 import { getArbitratorContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
+import { readUntrustedContractOr } from "./readContractOr";
 
 export const appealPeriod = experimental_createEffect(
   {
@@ -21,23 +22,25 @@ export const appealPeriod = experimental_createEffect(
   async ({ input, context }) => {
     const { contractAddress, chainId, blockNumber, disputeID } = input;
     const arbitrator = getArbitratorContract(contractAddress);
-    const client = getClient(chainId);
+    const client = getUnbatchedClient(chainId);
 
     // appealPeriodStart, appealPeriodEnd
-    let result: readonly [bigint, bigint];
-    try {
-      result = await client.readContract({
-        ...arbitrator,
-        functionName: "appealPeriod",
-        blockNumber: BigInt(blockNumber),
-        args: [disputeID],
-      });
-    } catch (error) {
-      context.log.error(
-        `Error fetching appealPeriod details from arbitrator : ${contractAddress} disputeID: ${disputeID}, ${error}`
-      );
-      result = [ZERO, ZERO];
-    }
+    const result = await readUntrustedContractOr<readonly [bigint, bigint]>(
+      [ZERO, ZERO],
+      () =>
+        client.readContract({
+          ...arbitrator,
+          functionName: "appealPeriod",
+          blockNumber: BigInt(blockNumber),
+          args: [disputeID],
+        }),
+      (error) => {
+        context.cache = false;
+        context.log.error(
+          `Error fetching appealPeriod details from arbitrator : ${contractAddress} disputeID: ${disputeID}, ${error}`
+        );
+      }
+    );
     const [appealPeriodStart, appealPeriodEnd] = result;
 
     return {

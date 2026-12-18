@@ -1,6 +1,7 @@
 import { getClient } from "../client";
 import { getLGTCRContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
+import { readContractOr } from "./readContractOr";
 
 export const getRoundInfo = experimental_createEffect(
   {
@@ -40,25 +41,27 @@ export const getRoundInfo = experimental_createEffect(
     const client = getClient(chainId);
 
     // appealed, amountPaid, hasPaid, feeRewards
-    let results: readonly [
-      boolean,
-      readonly [bigint, bigint, bigint],
-      readonly [boolean, boolean, boolean],
-      bigint
-    ];
-    try {
-      results = await client.readContract({
-        ...lgtcr,
-        functionName: "getRoundInfo",
-        blockNumber: BigInt(blockNumber),
-        args: [itemID as `0x${string}`, requestID, roundID],
-      });
-    } catch (error) {
-      context.log.error(
-        `Error fetching round info: ${itemID}-${requestID}-${roundID}, ${error}`
-      );
-      results = [false, [0n, 0n, 0n], [false, false, false], 0n];
-    }
+    const results = await readContractOr<
+      readonly [
+        boolean,
+        readonly [bigint, bigint, bigint],
+        readonly [boolean, boolean, boolean],
+        bigint,
+      ]
+    >(
+      [false, [0n, 0n, 0n], [false, false, false], 0n],
+      () =>
+        client.readContract({
+          ...lgtcr,
+          functionName: "getRoundInfo",
+          blockNumber: BigInt(blockNumber),
+          args: [itemID as `0x${string}`, requestID, roundID],
+        }),
+      (error) =>
+        context.log.error(
+          `Error fetching round info: ${itemID}-${requestID}-${roundID}, ${error}`
+        )
+    );
 
     const [appealed, amountPaid, hasPaid, feeRewards] = results;
 

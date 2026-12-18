@@ -1,5 +1,12 @@
 import { experimental_createEffect, S } from "envio";
-import { ITEM_REQUEST_TIMEOUT_MS, tryFetchIpfsFile } from ".";
+import { fitsCacheKey } from "../fitsCacheKey";
+import {
+  isRecord,
+  ITEM_REQUEST_TIMEOUT_MS,
+  keepUsableFields,
+  tryFetchIpfsFile,
+  withStorableKeys,
+} from ".";
 
 // Any JSON value. An object or array is kept as {}: the mapping turns every
 // non-scalar into "-" (JSONValueToMaybeString) or false (JSONValueToBool).
@@ -32,6 +39,27 @@ export const itemMetadataSchema = S.schema({
 
 export type ItemMetadata = S.Infer<typeof itemMetadataSchema>;
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  isRecord(value) && !Array.isArray(value);
+
+const isJsonValue = (value: unknown) =>
+  typeof value !== "number" || Number.isFinite(value);
+
+const withStorableText = (fields: unknown) =>
+  isObject(fields) ? keepUsableFields(fields, isJsonValue) : undefined;
+
+const withStorableColumns = (item: unknown) => {
+  const file = withStorableKeys(item);
+  return isObject(file)
+    ? {
+        columns: Array.isArray(file.columns)
+          ? file.columns.map((column) => withStorableText(column) ?? null)
+          : file.columns,
+        values: withStorableText(file.values),
+      }
+    : file;
+};
+
 /**
  * Fetches Item's data from ipfs uri provided
  * @param ipfsHash CID of the ipfs file
@@ -49,17 +77,16 @@ export const fetchItemData = experimental_createEffect(
   },
   async ({ input, context }) => {
     const { ipfsHash } = input;
+    if (!fitsCacheKey(ipfsHash)) context.cache = false;
 
     try {
-      return await tryFetchIpfsFile(
-        ipfsHash,
-        context,
-        itemMetadataSchema,
-        ITEM_REQUEST_TIMEOUT_MS
-      );
+      return await tryFetchIpfsFile(ipfsHash, context, itemMetadataSchema, {
+        timeoutMs: ITEM_REQUEST_TIMEOUT_MS,
+        clean: withStorableColumns,
+      });
     } catch (err) {
       if (err instanceof Error) {
-        context.log.error(`Error fetching Item Metadata: ${err.message}`);
+        context.log.warn(`Unusable item file ${ipfsHash}: ${err.message}`);
       }
       // Don't cache failures, so a later run fetches again.
       context.cache = false;

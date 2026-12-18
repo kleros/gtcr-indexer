@@ -1,31 +1,24 @@
 import { LightGeneralizedTCR, LItem, LRequest } from "generated";
 import {
+  CLEARING_REQUESTED,
   getExtendedStatus,
-  getStatus,
   NONE,
   ONE,
+  REGISTERED,
   REGISTRATION_REQUESTED,
   ZERO,
   ZERO_ADDRESS,
 } from "../../utils";
-import { getItemInfo } from "../../utils/contract/getItemInfo";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 import { getRemovalBaseDeposit } from "../../utils/contract/getRemovalBaseDeposit";
 import { getSubmissionBaseDeposit } from "../../utils/contract/getSubmissionBaseDeposit";
-import { updateCounters } from "../helpers/updateCounters";
+import { getCountedStatus, updateCounters } from "../helpers/updateCounters";
 import { buildNewRound } from "../helpers/buildRound";
 
 LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
   loader: async ({ event, context }) => {
     const graphItemID =
       event.params._itemID + "@" + event.srcAddress.toLowerCase();
-
-    const itemInfo = await context.effect(getItemInfo, {
-      contractAddress: event.srcAddress,
-      chainId: event.chainId,
-      blockNumber: event.block.number,
-      itemID: event.params._itemID,
-    });
 
     const evidenceGroupID =
       event.params._evidenceGroupID.toString() +
@@ -35,7 +28,6 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       registry,
       item,
       evidenceGroup,
-      requestInfo,
       submissionBaseDeposit,
       removalBaseDeposit,
     ] = await Promise.all([
@@ -44,14 +36,6 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       context.EvidenceGroup.getOrCreate({
         id: evidenceGroupID,
         numberOfEvidence: ZERO,
-      }),
-      context.effect(getRequestInfo, {
-        contractAddress: event.srcAddress,
-        chainId: event.chainId,
-        blockNumber: event.block.number,
-        itemID: event.params._itemID,
-        // item.numberOfRequests is the count of requests, so we adjust for zero-based indexing
-        requestIndex: itemInfo.numberOfRequests - ONE,
       }),
       context.effect(getSubmissionBaseDeposit, {
         contractAddress: event.srcAddress,
@@ -75,18 +59,22 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       return;
     }
 
-    // `previousStatus` and `newStatus` are used for accounting.
-    // Note that if this is the very first request of an item,
-    // item.status and item.dispute are dirty because they were set by
-    // handleNewItem, executed before this handler and so `previousStatus`
-    // would be wrong. We use a condition to detect if its the very
-    // first request and if so, ignore its contents (see below in accounting).
-    const previousStatus = getExtendedStatus(item.disputed, item.status);
+    const requestIndex = item.numberOfRequests;
+    const requestInfo = await context.effect(getRequestInfo, {
+      contractAddress: event.srcAddress,
+      chainId: event.chainId,
+      blockNumber: event.block.number,
+      itemID: event.params._itemID,
+      requestIndex,
+    });
 
     const updatedItem: LItem = {
       ...item,
       numberOfRequests: item.numberOfRequests + ONE,
-      status: getStatus(itemInfo.status),
+      status:
+        item.status === REGISTERED
+          ? CLEARING_REQUESTED
+          : REGISTRATION_REQUESTED,
       latestRequester: event.transaction.from ?? ZERO_ADDRESS,
       latestRequestResolutionTime: ZERO,
       latestRequestSubmissionTime: BigInt(event.block.timestamp),
@@ -97,7 +85,6 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       updatedItem.status
     );
 
-    const requestIndex = itemInfo.numberOfRequests - ONE;
     const requestID = graphItemID + "-" + requestIndex.toString();
 
     const request: LRequest = {
@@ -141,17 +128,7 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
     const round = buildNewRound(roundID, requestID, event.block.timestamp);
 
     // Accounting.
-    if (itemInfo.numberOfRequests === ONE) {
-      // This is the first request for this item, which must be
-      // a registration request.
-      context.LRegistry.set({
-        ...registry,
-        numberOfRegistrationRequested:
-          registry.numberOfRegistrationRequested + ONE,
-      });
-    } else {
-      updateCounters(previousStatus, newStatus, registry, context);
-    }
+    updateCounters(getCountedStatus(item), newStatus, registry, context);
 
     context.LRequest.set(request);
     context.LItem.set(updatedItem);
