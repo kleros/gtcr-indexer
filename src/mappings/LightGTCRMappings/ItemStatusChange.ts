@@ -11,11 +11,26 @@ import {
   REQUESTER_CODE,
 } from "../../utils";
 import { getItemInfo } from "../../utils/contract/getItemInfo";
+import {
+  refetchMissingItemMetadata,
+  sweepMissingItemMetadata,
+} from "../helpers/itemMetadata";
 import { updateCounters } from "../helpers/updateCounters";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 
 LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
   loader: async ({ event, context }) => {
+    // Light Curate's most frequent event drives the retries of items
+    // registered without metadata. A failed fetch is handled inside; outside
+    // the try below, a storage error stops the batch instead of being logged
+    // and losing this interval's sweep.
+    await sweepMissingItemMetadata(
+      event.chainId,
+      event.block.number,
+      event.block.timestamp,
+      context
+    );
+
     try {
       const graphItemID =
         event.params._itemID + "@" + event.srcAddress.toLowerCase();
@@ -83,11 +98,13 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
       if (event.params._updatedDirectly) {
         // Direct actions (e.g. addItemDirectly and removeItemDirectly)
         // don't involve any requests. Only the item is updated.
-        context.LItem.set({
-          ...item,
-          disputed: false,
-          status: getStatus(itemInfo.status),
-        });
+        context.LItem.set(
+          await refetchMissingItemMetadata(
+            { ...item, disputed: false, status: getStatus(itemInfo.status) },
+            event.block.number,
+            context
+          )
+        );
         return;
       }
 
@@ -160,7 +177,12 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
         }
       }
 
-      context.LItem.set(updatedItem);
+      // If the metadata fetch at NewItem failed, try again now, without
+      // waiting for the next sweep. Last, so nothing after it can fail
+      // between forgetting the entry and saving the item.
+      context.LItem.set(
+        await refetchMissingItemMetadata(updatedItem, event.block.number, context)
+      );
       context.LRequest.set(updatedRequest);
     } catch (error) {
       if (error instanceof Error) {

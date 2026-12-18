@@ -190,6 +190,25 @@ type ItemProp {
   item: LItem!
 }
 
+"An item whose metadata could not be fetched yet. The indexer fetches it again periodically and deletes this entry once the metadata is saved."
+type MissingItemMetadata {
+  "Same as the item's id."
+  id: ID!
+  item: LItem!
+  "The item's chain id while sweeps retry it; 0 once they have given up. A resolution of the item still retries it."
+  sweepChainId: Int! @index
+  "How many times the fetch has failed, including the first one at NewItem."
+  attempts: Int!
+  "The first block at which the next attempt may run."
+  nextAttemptBlock: BigInt!
+}
+
+"When the missing item metadata of a chain was last swept for retries. The id is the chain id."
+type MissingItemMetadataSweep {
+  id: ID!
+  lastSweepBlock: Int!
+}
+
 type LRequest {
   "The item ID (which is the keccak256 hash of its data)."
   id: ID!

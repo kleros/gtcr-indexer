@@ -28,23 +28,22 @@ export const fetchRegistryMetadata = experimental_createEffect(
     input: {
       ipfsHash: S.string,
     },
-    output: S.union([registryMetadataSchema, null]),
+    // Rejects null, so failures cached by older versions are fetched again.
+    output: S.optional(registryMetadataSchema),
     cache: true,
   },
   async ({ input, context }) => {
     const { ipfsHash } = input;
 
     try {
-      const data = await tryFetchIpfsFile(ipfsHash, context);
-
-      const parsed = S.parseOrThrow(data, registryMetadataSchema);
-
-      return parsed;
+      return await tryFetchIpfsFile(ipfsHash, context, registryMetadataSchema);
     } catch (err) {
       if (err instanceof Error) {
         context.log.error(`Error fetching Registry Metadata: ${err.message}`);
       }
-      return null;
+      // Don't cache failures, so a later run fetches again.
+      context.cache = false;
+      return undefined;
     }
   }
 );
