@@ -8,11 +8,13 @@ const httpsAgent = new https.Agent({
   maxSockets: 100,
 });
 
-// A file the CDN has stored answers in well under a second. One it cannot
-// locate yet takes about 55 s to fail, and blocks indexing meanwhile. Give up
-// sooner: an item whose fetch fails is fetched again later (see
-// mappings/helpers/itemMetadata.ts).
-const REQUEST_TIMEOUT_MS = 15_000;
+// How long to wait for one gateway. A file the CDN cannot locate takes about
+// 55 s to fail, and blocks indexing meanwhile. Item files give up sooner
+// (ITEM_REQUEST_TIMEOUT_MS) because a failed item is fetched again later (see
+// mappings/helpers/itemMetadata.ts). List and evidence files are read only
+// once, so they wait long enough for a slow gateway.
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+export const ITEM_REQUEST_TIMEOUT_MS = 15_000;
 
 // Tried in order when the Kleros CDN fails. ipfs.io and dweb.link now answer
 // every server request with 429, and cloudflare-ipfs.com no longer resolves.
@@ -32,13 +34,14 @@ async function fetchFromEndpoint<T extends object>(
   endpoint: string,
   ipfsHash: string,
   context: EffectContext,
-  schema: S.Schema<T>
+  schema: S.Schema<T>,
+  timeoutMs: number
 ): Promise<T | null> {
   const url = `${endpoint}/${ipfsHash}`;
   try {
     const { data } = await axios.get<unknown>(url, {
       httpsAgent,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
     // A gateway can return HTML or an error object with HTTP 200. Even
@@ -65,7 +68,8 @@ async function fetchFromEndpoint<T extends object>(
 export async function tryFetchIpfsFile<T extends object>(
   ipfsHash: string,
   context: EffectContext,
-  schema: S.Schema<T>
+  schema: S.Schema<T>,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<T> {
   const endpoints = [
     process.env.ENVIO_KLEROS_CDN_LINK || "",
@@ -75,7 +79,13 @@ export async function tryFetchIpfsFile<T extends object>(
   for (const endpoint of endpoints) {
     if (!endpoint) continue;
 
-    const metadata = await fetchFromEndpoint(endpoint, ipfsHash, context, schema);
+    const metadata = await fetchFromEndpoint(
+      endpoint,
+      ipfsHash,
+      context,
+      schema,
+      timeoutMs
+    );
     if (metadata) {
       return metadata;
     }

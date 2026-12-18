@@ -120,11 +120,15 @@ describe("IPFS effects", () => {
         { label: "Name", type: "text", isIdentifier: "true" },
         { label: 7, description: null },
         {},
+        null,
       ],
     };
     const parsed = S.parseOrThrow(metadata, itemMetadataSchema) as any;
-    assert.equal(parsed.columns.length, 3);
+    assert.equal(parsed.columns.length, 4);
     assert.equal(parsed.values, undefined);
+    // Envio's schemas read null as undefined, which the mapping handles.
+    const nullValues = S.parseOrThrow({ ...metadata, values: null }, itemMetadataSchema) as any;
+    assert.equal(nullValues.values, undefined);
     assert.throws(() => S.parseOrThrow({ values: {} }, itemMetadataSchema));
   });
 

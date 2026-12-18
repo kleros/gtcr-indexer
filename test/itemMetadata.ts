@@ -153,13 +153,20 @@ describe("withItemMetadata, applied again", () => {
 
   it("saves odd labels and missing values as -, as NewItem always has", () => {
     const { context, props } = fakeContext();
-    const odd = { columns: [{ label: 7, isIdentifier: true }, {}] } as unknown as ItemMetadata;
+    const odd = {
+      columns: [{ label: 7, isIdentifier: true }, {}, null, { label: {} }, { label: {} }],
+      values: null,
+    } as unknown as ItemMetadata;
     const item = withItemMetadata(blankItem(), odd, context);
     assert.deepEqual(
       [...props.values()].map((prop) => [prop.id, prop.label, prop.value]),
       [
         [`${item.id}@7`, "7", "-"],
         [`${item.id}@missing-label1`, "-", "-"],
+        [`${item.id}@missing-label2`, "-", "-"],
+        // Object labels don't collide as "[object Object]".
+        [`${item.id}@missing-label3`, "-", "-"],
+        [`${item.id}@missing-label4`, "-", "-"],
       ]
     );
     assert.equal(item.key0, "-");
@@ -298,17 +305,19 @@ describe("sweepMissingItemMetadata", () => {
     assert.equal(sweeps.size, 0);
   });
 
-  it("stops sweeping an item after MAX_SWEEP_ATTEMPTS failures", async () => {
+  it("drops an item after MAX_SWEEP_ATTEMPTS failures", async () => {
     const item = blankItem();
-    const { context, fetches } = fakeContext({
+    const { context, missing } = fakeContext({
       items: [item],
-      missing: [entryFor(item, MAX_SWEEP_ATTEMPTS, 0n)],
+      missing: [entryFor(item, MAX_SWEEP_ATTEMPTS - 2, 0n)],
+      fetched: undefined,
     });
     await sweepMissingItemMetadata(100, 10_000, now, context, now);
-    assert.equal(fetches.length, 0);
-    // A status change of the item still tries.
-    const updated = await refetchMissingItemMetadata(item, 10_000, context);
-    assert.equal(updated.key1, "FeeDistributor V2");
+    assert.equal(missing.get(item.id)?.attempts, MAX_SWEEP_ATTEMPTS - 1);
+    // The last attempt fails too: the entry goes, and sweeps never load it again.
+    missing.set(item.id, { ...missing.get(item.id)!, nextAttemptBlock: 0n });
+    await sweepMissingItemMetadata(100, 20_000, now, context, now);
+    assert.equal(missing.size, 0);
   });
 
   it("forgets entries whose item no longer exists", async () => {

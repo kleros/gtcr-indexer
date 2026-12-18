@@ -38,13 +38,15 @@ export const SWEEP_INTERVAL_BLOCKS: Record<number, number> = {
 /** The longest delay between sweep attempts: about a day. */
 const MAX_DELAY_SWEEPS = 144;
 
-/** The most items one sweep fetches, in parallel, so a sweep stays short. */
-export const MAX_FETCHES_PER_SWEEP = 10;
+/**
+ * The most items one sweep fetches. They run in parallel, so a sweep takes
+ * about as long as one fetch, and a backlog left by a resync clears quickly.
+ */
+export const MAX_FETCHES_PER_SWEEP = 25;
 
 /**
- * After this many failed attempts (about two weeks of retries), the sweep
- * stops: the file is most likely gone from IPFS. A later status change of the
- * item still tries again.
+ * After this many failed attempts (about 13 days of retries), the item is
+ * dropped from the retry list: its file is most likely gone from IPFS.
  */
 export const MAX_SWEEP_ATTEMPTS = 20;
 
@@ -83,20 +85,22 @@ export function withItemMetadata(
 
   for (let i = 0; i < columns.length; i++) {
     const col = columns[i];
-    const label = col.label;
+    const label = col?.label;
 
-    // We must account for items with missing fields.
-    const checkedLabel = label
-      ? String(label)
-      : "missing-label".concat(i.toString());
+    // We must account for items with missing fields. An object label would
+    // read "[object Object]" and collide with the next one.
+    const checkedLabel =
+      label && typeof label !== "object"
+        ? String(label)
+        : "missing-label".concat(i.toString());
 
     const itemProp: ItemProp = {
       id: item.id + "@" + checkedLabel,
       label: JSONValueToMaybeString(label),
       value: JSONValueToMaybeString(values?.[checkedLabel]),
-      itemType: JSONValueToMaybeString(col.type),
-      description: JSONValueToMaybeString(col.description),
-      isIdentifier: JSONValueToBool(col.isIdentifier),
+      itemType: JSONValueToMaybeString(col?.type),
+      description: JSONValueToMaybeString(col?.description),
+      isIdentifier: JSONValueToBool(col?.isIdentifier),
       item_id: item.id,
     };
 
@@ -123,10 +127,13 @@ export function withItemMetadata(
 export function recordMissingItemMetadata(
   item: LItem,
   blockNumber: number,
-  context: Pick<loaderContext, "MissingItemMetadata">
+  context: Pick<loaderContext, "MissingItemMetadata" | "log">
 ): void {
   // Inline test data will never be on IPFS.
-  if (!isIpfsPath(extractPath(item.data))) return;
+  if (!isIpfsPath(extractPath(item.data))) {
+    context.log.warn(`Item ${item.id} data is not an IPFS path; not retried`);
+    return;
+  }
   context.MissingItemMetadata.set({
     id: item.id,
     item_id: item.id,
@@ -175,6 +182,13 @@ export async function refetchMissingItemMetadata(
   if (!metadata) {
     if (!scheduleNextAttempt) return item;
     const attempts = missing.attempts + 1;
+    if (attempts >= MAX_SWEEP_ATTEMPTS) {
+      context.MissingItemMetadata.deleteUnsafe(missing.id);
+      context.log.warn(
+        `Gave up on metadata for item ${item.id} after ${attempts} failed attempts`
+      );
+      return item;
+    }
     context.MissingItemMetadata.set({
       ...missing,
       attempts,
@@ -218,11 +232,7 @@ export async function sweepMissingItemMetadata(
 
   const entries = await context.MissingItemMetadata.getWhere.chainId.eq(chainId);
   const due = entries
-    .filter(
-      (entry) =>
-        entry.attempts < MAX_SWEEP_ATTEMPTS &&
-        entry.nextAttemptBlock <= BigInt(blockNumber)
-    )
+    .filter((entry) => entry.nextAttemptBlock <= BigInt(blockNumber))
     .sort((a, b) => (a.nextAttemptBlock < b.nextAttemptBlock ? -1 : 1))
     .slice(0, MAX_FETCHES_PER_SWEEP);
 

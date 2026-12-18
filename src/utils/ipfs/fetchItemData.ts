@@ -1,5 +1,5 @@
 import { experimental_createEffect, S } from "envio";
-import { tryFetchIpfsFile } from ".";
+import { ITEM_REQUEST_TIMEOUT_MS, tryFetchIpfsFile } from ".";
 
 // Any JSON value. An object or array is kept as {}: the mapping turns every
 // non-scalar into "-" (JSONValueToMaybeString) or false (JSONValueToBool).
@@ -13,19 +13,21 @@ const anyJsonValue = S.union([
   S.object(() => ({})),
 ]);
 
-// Only the shape is required: an array of columns. A column field or value of
-// the wrong type, or missing, must not leave the whole item without
-// properties or search keys; the mapping already turns such fields into "-".
+// Only the shape is required: an array of columns. A column, field or value
+// that is null, missing or of the wrong type must not leave the whole item
+// without properties or search keys; the mapping turns such fields into "-".
 export const itemMetadataSchema = S.schema({
   columns: S.array(
-    S.schema({
-      label: S.optional(anyJsonValue),
-      description: S.optional(anyJsonValue),
-      isIdentifier: S.optional(anyJsonValue),
-      type: S.optional(anyJsonValue),
-    })
+    S.nullable(
+      S.schema({
+        label: S.optional(anyJsonValue),
+        description: S.optional(anyJsonValue),
+        isIdentifier: S.optional(anyJsonValue),
+        type: S.optional(anyJsonValue),
+      })
+    )
   ),
-  values: S.optional(S.record(anyJsonValue)),
+  values: S.optional(S.nullable(S.record(anyJsonValue))),
 });
 
 export type ItemMetadata = S.Infer<typeof itemMetadataSchema>;
@@ -49,7 +51,12 @@ export const fetchItemData = experimental_createEffect(
     const { ipfsHash } = input;
 
     try {
-      return await tryFetchIpfsFile(ipfsHash, context, itemMetadataSchema);
+      return await tryFetchIpfsFile(
+        ipfsHash,
+        context,
+        itemMetadataSchema,
+        ITEM_REQUEST_TIMEOUT_MS
+      );
     } catch (err) {
       if (err instanceof Error) {
         context.log.error(`Error fetching Item Metadata: ${err.message}`);
