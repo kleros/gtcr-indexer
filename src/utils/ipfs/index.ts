@@ -44,18 +44,24 @@ async function fetchFromEndpoint<T extends object>(
       signal: AbortSignal.timeout(timeoutMs),
     });
 
-    // A gateway can return HTML or an error object with HTTP 200. Even
-    // schemas with only optional fields must recognize at least one field.
+    // A gateway can return HTML or an error object with HTTP 200. HTML fails
+    // the schema. An object with none of the schema's fields is a gateway
+    // error if it has an "error" key; otherwise it is a file that just lacks
+    // them, which is saved as it is.
     const parsed = S.parseOrThrow(data, schema);
     if (Object.values(parsed).some((value) => value !== undefined)) {
       return parsed;
     }
-    context.log.warn(`No recognized fields in ${url}`);
+    if (!(typeof data === "object" && data !== null && "error" in data)) {
+      context.log.warn(`No recognized fields in ${url}; saved as it is`);
+      return parsed;
+    }
+    context.log.warn(`Gateway error object from ${url}`);
   } catch (error) {
     context.log.warn(
       axios.isAxiosError(error)
         ? `IPFS request failed: ${url}: ${error.response?.status ?? error.code ?? error.name}`
-        : `Invalid IPFS metadata: ${url}`
+        : `Invalid IPFS metadata: ${url}: ${error}`
     );
   }
   return null;
@@ -74,11 +80,14 @@ export async function tryFetchIpfsFile<T extends object>(
   const endpoints = [
     process.env.ENVIO_KLEROS_CDN_LINK || "",
     ...fallbackGateways(),
-  ];
+  ].filter(Boolean);
+  if (endpoints.length === 0) {
+    throw new Error(
+      "No IPFS gateway configured: set ENVIO_KLEROS_CDN_LINK or ENVIO_IPFS_FALLBACK_GATEWAYS"
+    );
+  }
 
   for (const endpoint of endpoints) {
-    if (!endpoint) continue;
-
     const metadata = await fetchFromEndpoint(
       endpoint,
       ipfsHash,

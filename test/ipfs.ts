@@ -52,6 +52,53 @@ describe("IPFS gateways", () => {
     });
   }
 
+  it("gives up on a gateway at the deadline and tries the next", async () => {
+    axios.defaults.adapter = (config) =>
+      config.url === "https://fallback.example/ipfs/cid"
+        ? Promise.resolve({ config, data: { title: "OK" }, headers: {}, status: 200, statusText: "OK" })
+        : // Hangs until the deadline aborts it, and forever without one.
+          new Promise((_, reject) =>
+            config.signal?.addEventListener?.("abort", () =>
+              reject(new axios.CanceledError("deadline"))
+            )
+          );
+    const started = Date.now();
+    assert.deepEqual(await tryFetchIpfsFile("cid", context, schema, 50), { title: "OK" });
+    assert.ok(Date.now() - started < 1_000);
+  });
+
+  it("logs why a response was rejected", async () => {
+    const warnings: string[] = [];
+    axios.defaults.adapter = async (config) => ({
+      config,
+      data: { title: 42 },
+      headers: {},
+      status: 200,
+      statusText: "OK",
+    });
+    await assert.rejects(
+      tryFetchIpfsFile("cid", { ...context, log: { ...log, warn: (m: string) => warnings.push(m) } } as any, schema)
+    );
+    assert.match(warnings[0], /^Invalid IPFS metadata: https:\/\/cdn\.example\/ipfs\/cid: .+/);
+  });
+
+  it("keeps a file with no known fields, unless it's a gateway error", async () => {
+    axios.defaults.adapter = async (config) => ({
+      config,
+      data: { name: "a list file without our fields" },
+      headers: {},
+      status: 200,
+      statusText: "OK",
+    });
+    assert.deepEqual(await tryFetchIpfsFile("cid", context, schema), { title: undefined });
+  });
+
+  it("says so when no gateway is configured", async () => {
+    process.env.ENVIO_KLEROS_CDN_LINK = "";
+    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "";
+    await assert.rejects(tryFetchIpfsFile("cid", context, schema), /No IPFS gateway configured/);
+  });
+
   it("throws when no gateway returns valid metadata", async () => {
     axios.defaults.adapter = async () => {
       throw new axios.AxiosError("504", "ERR_BAD_RESPONSE");

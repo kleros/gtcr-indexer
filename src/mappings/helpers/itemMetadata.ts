@@ -40,7 +40,8 @@ const MAX_DELAY_SWEEPS = 144;
 
 /**
  * The most items one sweep fetches. They run in parallel, so a sweep takes
- * about as long as one fetch, and a backlog left by a resync clears in one.
+ * about as long as one fetch, and a backlog left by a resync clears in a
+ * sweep or two.
  */
 export const MAX_FETCHES_PER_SWEEP = 50;
 
@@ -51,9 +52,14 @@ export const MAX_FETCHES_PER_SWEEP = 50;
  */
 export const MAX_SWEEP_ATTEMPTS = 20;
 
-/** Item data that names a file on IPFS, unlike test data written inline. */
+/**
+ * Item data that names a file on IPFS, unlike test data written inline:
+ * a CIDv0 (Qm…), or a CIDv1 in base32 (b…), base36 (k…) or base58btc (z…).
+ */
 export function isIpfsPath(path: string): boolean {
-  return /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58})(\/|$)/.test(path);
+  return /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{58,}|k[0-9a-z]{48,}|z[1-9A-HJ-NP-Za-km-z]{46,})(\/|$)/.test(
+    path
+  );
 }
 
 export function nextAttemptBlock(
@@ -114,7 +120,7 @@ export function withItemMetadata(
       identifier += 1;
     }
 
-    if (itemProp.isIdentifier && itemProp.value != null) {
+    if (itemProp.isIdentifier) {
       keywords = keywords + " | " + itemProp.value;
     }
 
@@ -174,17 +180,21 @@ export async function refetchMissingItemMetadata(
   if (!missing) return item;
 
   let metadata: ItemMetadata | undefined;
+  let threw = false;
   try {
     metadata = await context.effect(fetchItemData, {
       ipfsHash: extractPath(item.data),
     });
   } catch (error) {
-    // Missing metadata must never stop the item's status from updating.
-    context.log.warn(`Refetching metadata for item ${item.id} failed: ${error}`);
+    // fetchItemData handles IPFS errors itself, so this is an Envio error.
+    // It must never stop the item's status from updating, and it isn't a
+    // failed IPFS attempt.
+    threw = true;
+    context.log.error(`Refetching metadata for item ${item.id} failed: ${error}`);
   }
 
   if (!metadata) {
-    if (!scheduleNextAttempt) return item;
+    if (!scheduleNextAttempt || threw) return item;
     const attempts = missing.attempts + 1;
     const givingUp = attempts >= MAX_SWEEP_ATTEMPTS;
     if (givingUp) {
@@ -217,7 +227,7 @@ const LIVE_EVENT_MAX_AGE_SECONDS = 60 * 60;
  * Fetches again the items whose next attempt is due, at most once every
  * SWEEP_INTERVAL_BLOCKS. Runs only on live events, so a full resync doesn't
  * retry files that are gone for every past interval. Items that failed during
- * a resync are swept once it reaches the chain head.
+ * a resync are swept at the first live ItemStatusChange on their chain.
  */
 export async function sweepMissingItemMetadata(
   chainId: number,
@@ -244,6 +254,8 @@ export async function sweepMissingItemMetadata(
     due.map(async (entry) => {
       const item = await context.LItem.get(entry.item_id);
       if (!item) {
+        // Shouldn't happen: NewItem saves the item before recording it.
+        context.log.error(`Retry entry ${entry.id} has no item; deleting it`);
         context.MissingItemMetadata.deleteUnsafe(entry.id);
         return;
       }

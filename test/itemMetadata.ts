@@ -183,7 +183,10 @@ describe("IPFS paths", () => {
   it("tells IPFS files from inline test data", () => {
     assert.ok(isIpfsPath(CID));
     assert.ok(isIpfsPath(`${CID}/item.json`));
+    // One CIDv1 in base32, base36 and base58btc.
     assert.ok(isIpfsPath("bafybeiamoswixpx2qbaby2aw2tos5qxhyat2bcopm6fryywiuxsakbpxb4"));
+    assert.ok(isIpfsPath("k2jmtxroabged4zanb5q626tp2nlnfrrmoepq53vll554zpqpn3kcbv3"));
+    assert.ok(isIpfsPath("zdj7WWGXA9VoU1y2AKPrsqYQ3XZ6jNh74vwctCsGvyQPxkiWJ"));
     assert.ok(!isIpfsPath('{"repo":"x","commit":"main"}'));
     assert.ok(!isIpfsPath("dev-fe37899c2cbc2868/item.json"));
   });
@@ -247,17 +250,6 @@ describe("refetchMissingItemMetadata", () => {
     ["fails again", undefined],
     ["throws", new Error("gateway down")],
   ] as const) {
-    it(`backs off when a sweep's fetch ${name}`, async () => {
-      const item = blankItem();
-      const { context, missing, props } = fakeContext({ missing: [entryFor(item, 3)], fetched });
-      const updated = await refetchMissingItemMetadata(item, 5000, context, {
-        scheduleNextAttempt: true,
-      });
-      assert.equal(updated, item);
-      assert.deepEqual(missing.get(item.id), entryFor(item, 4, 5000n + 120n * 8n));
-      assert.equal(props.size, 0);
-    });
-
     it(`leaves the schedule alone when a resolution's fetch ${name}`, async () => {
       // Within a batch, a second call returns the first call's failure
       // without fetching: it must not count as an attempt.
@@ -268,6 +260,32 @@ describe("refetchMissingItemMetadata", () => {
       assert.deepEqual(missing.get(item.id), entry);
     });
   }
+
+  it("backs off when a sweep's fetch fails again", async () => {
+    const item = blankItem();
+    const { context, missing, props } = fakeContext({
+      missing: [entryFor(item, 3)],
+      fetched: undefined,
+    });
+    const updated = await refetchMissingItemMetadata(item, 5000, context, {
+      scheduleNextAttempt: true,
+    });
+    assert.equal(updated, item);
+    assert.deepEqual(missing.get(item.id), entryFor(item, 4, 5000n + 120n * 8n));
+    assert.equal(props.size, 0);
+  });
+
+  it("doesn't count an Envio error from the effect as an attempt", async () => {
+    // fetchItemData handles IPFS errors itself; a throw comes from Envio.
+    const item = blankItem();
+    const entry = entryFor(item, 3, 7000n);
+    const { context, missing } = fakeContext({ missing: [entry], fetched: new Error("internal") });
+    const updated = await refetchMissingItemMetadata(item, 5000, context, {
+      scheduleNextAttempt: true,
+    });
+    assert.equal(updated, item);
+    assert.deepEqual(missing.get(item.id), entry);
+  });
 });
 
 describe("sweepMissingItemMetadata", () => {
@@ -278,8 +296,11 @@ describe("sweepMissingItemMetadata", () => {
     const missing = items.map((item, n) => entryFor(item, 1, BigInt(9000 - n)));
     const notDue = blankItem(99);
     missing.push(entryFor(notDue, 1, 20_000n));
+    // Due, but on another chain.
+    const mainnet = { ...blankItem(98), chainId: 1 };
+    missing.push({ ...entryFor(mainnet), nextAttemptBlock: 0n });
     const { context, fetches, items: saved, sweeps } = fakeContext({
-      items: [...items, notDue],
+      items: [...items, notDue, mainnet],
       missing,
     });
 
@@ -290,6 +311,7 @@ describe("sweepMissingItemMetadata", () => {
     assert.equal(saved.get(items[0].id)!.key0, items[0].key0);
     assert.equal(saved.get(items[12].id)!.key1, "FeeDistributor V2");
     assert.equal(saved.get(notDue.id)!.key0, undefined);
+    assert.equal(saved.get(mainnet.id)!.key0, undefined);
     assert.deepEqual(sweeps.get("100"), { id: "100", lastSweepBlock: 10_000 });
   });
 
@@ -344,7 +366,7 @@ describe("sweepMissingItemMetadata", () => {
   it("lets storage errors through, but not failed fetches", async () => {
     // Storage errors must stop the batch; a failed fetch is just one attempt.
     const item = blankItem();
-    const failing = fakeContext({ items: [item], missing: [entryFor(item)], fetched: new Error("504") });
+    const failing = fakeContext({ items: [item], missing: [entryFor(item)], fetched: undefined });
     await sweepMissingItemMetadata(100, 10_000, now, failing.context, now);
     assert.equal(failing.missing.get(item.id)?.attempts, 2);
 
