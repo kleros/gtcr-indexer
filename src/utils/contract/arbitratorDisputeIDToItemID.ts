@@ -2,6 +2,7 @@ import { ZERO_ADDRESS } from "..";
 import { getClient } from "../client";
 import { getLGTCRContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
+import { readContractOr } from "./readContractOr";
 
 export const arbitratorDisputeIDToItemID = experimental_createEffect(
   {
@@ -23,20 +24,20 @@ export const arbitratorDisputeIDToItemID = experimental_createEffect(
     const client = getClient(chainId);
 
     // itemID
-    let result: `0x${string}`;
-    try {
-      result = await client.readContract({
-        ...lgtcr,
-        functionName: "arbitratorDisputeIDToItemID",
-        blockNumber: BigInt(blockNumber),
-        args: [arbitrator as `0x${string}`, disputeID],
-      });
-    } catch (error) {
-      context.log.error(
-        `Error fetching itemID from disputeID info: ${arbitrator}-${disputeID}, ${error}`
-      );
-      result = ZERO_ADDRESS;
-    }
+    const result = await readContractOr<`0x${string}`>(
+      ZERO_ADDRESS,
+      () =>
+        client.readContract({
+          ...lgtcr,
+          functionName: "arbitratorDisputeIDToItemID",
+          blockNumber: BigInt(blockNumber),
+          args: [arbitrator as `0x${string}`, disputeID],
+        }),
+      (error) =>
+        context.log.error(
+          `Error fetching itemID from disputeID info: ${arbitrator}-${disputeID}, ${error}`
+        )
+    );
 
     return result;
   }

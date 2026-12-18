@@ -1,13 +1,23 @@
-import { handlerContext, LRegistry } from "generated";
+import { handlerContext, LItem, LRegistry } from "generated";
 import {
+  ABSENT,
   ABSENT_CODE,
   CHALLENGED_CLEARING_REQUEST_CODE,
   CHALLENGED_REGISTRATION_REQUEST_CODE,
   CLEARING_REQUESTED_CODE,
+  getExtendedStatus,
   ONE,
   REGISTERED_CODE,
   REGISTRATION_REQUESTED_CODE,
+  ZERO,
 } from "../../utils";
+
+export function getCountedStatus(item: LItem): number | undefined {
+  const isUncounted = item.numberOfRequests === ZERO && item.status === ABSENT;
+  return isUncounted
+    ? undefined
+    : getExtendedStatus(item.disputed, item.status);
+}
 
 /**
  * Decrements and increments registry counters based on item status change.
@@ -15,16 +25,15 @@ import {
  * The user should ensure that this function is called once and only once for
  * each status update. What handlers were called before and which will be called
  * after the one this is being called on? Do they call updateCounters?
- * @param previousStatus The previous extended status of the item.
+ * @param previousStatus The extended status the item was counted under, if any.
  * @param newStatus The new extended status of the item.
  * @param registry The registry to which update the counters.
  */
 export async function updateCounters(
-  previousStatus: number,
+  previousStatus: number | undefined,
   newStatus: number,
   registry: LRegistry,
-  context: handlerContext,
-  updatedDirectly = false
+  context: handlerContext
 ) {
   if (!registry) {
     return;
@@ -68,7 +77,7 @@ export async function updateCounters(
 
   let decrement = {};
 
-  if (!updatedDirectly) {
+  if (previousStatus !== undefined) {
     decrement = { [decrementKey]: registry[decrementKey] - ONE };
   }
   context.LRegistry.set({

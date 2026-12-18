@@ -1,5 +1,11 @@
 import { experimental_createEffect, S } from "envio";
-import { tryFetchIpfsFile } from ".";
+import { fitsCacheKey } from "../fitsCacheKey";
+import {
+  isRecord,
+  keepUsableFields,
+  tryFetchIpfsFile,
+  withStorableKeys,
+} from ".";
 
 const registryMetadataSchema = S.schema({
   metadata: S.optional(
@@ -17,6 +23,23 @@ const registryMetadataSchema = S.schema({
   ),
 });
 
+const FLAGS = [
+  "isConnectedTCR",
+  "requireRemovalEvidence",
+  "isTCRofTcrs",
+  "relTcrDisabled",
+];
+
+const isUsable = (value: unknown, key: string) =>
+  typeof value === (FLAGS.includes(key) ? "boolean" : "string");
+
+const withUsableFields = (registry: unknown) => {
+  const file = withStorableKeys(registry);
+  return isRecord(file)
+    ? { metadata: keepUsableFields(file.metadata, isUsable) }
+    : file;
+};
+
 /**
  * Fetches Registry's metadata from ipfs uri provided
  * @param ipfsHash CID of the ipfs file
@@ -28,23 +51,25 @@ export const fetchRegistryMetadata = experimental_createEffect(
     input: {
       ipfsHash: S.string,
     },
-    output: S.union([registryMetadataSchema, null]),
+    // Rejects null, so failures cached by older versions are fetched again.
+    output: S.optional(registryMetadataSchema),
     cache: true,
   },
   async ({ input, context }) => {
     const { ipfsHash } = input;
+    if (!fitsCacheKey(ipfsHash)) context.cache = false;
 
     try {
-      const data = await tryFetchIpfsFile(ipfsHash, context);
-
-      const parsed = S.parseOrThrow(data, registryMetadataSchema);
-
-      return parsed;
+      return await tryFetchIpfsFile(ipfsHash, context, registryMetadataSchema, {
+        clean: withUsableFields,
+      });
     } catch (err) {
       if (err instanceof Error) {
-        context.log.error(`Error fetching Registry Metadata: ${err.message}`);
+        context.log.warn(`Unusable registry file ${ipfsHash}: ${err.message}`);
       }
-      return null;
+      // Don't cache failures, so a later run fetches again.
+      context.cache = false;
+      return undefined;
     }
   }
 );
