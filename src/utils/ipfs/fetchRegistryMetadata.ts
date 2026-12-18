@@ -51,6 +51,7 @@ export const fetchRegistryMetadata = experimental_createEffect(
     input: {
       ipfsHash: S.string,
     },
+    // Rejects null, so failures cached by older versions are fetched again.
     output: S.optional(registryMetadataSchema),
     cache: true,
   },
@@ -59,18 +60,15 @@ export const fetchRegistryMetadata = experimental_createEffect(
     if (!fitsCacheKey(ipfsHash)) context.cache = false;
 
     try {
-      const data = await tryFetchIpfsFile(ipfsHash, context);
-
-      const parsed = S.parseOrThrow(
-        withUsableFields(data),
-        registryMetadataSchema
-      );
-
-      return parsed;
+      return await tryFetchIpfsFile(ipfsHash, context, registryMetadataSchema, {
+        clean: withUsableFields,
+        retry: true,
+      });
     } catch (err) {
       if (err instanceof Error) {
         context.log.warn(`Unusable registry file ${ipfsHash}: ${err.message}`);
       }
+      // Don't cache failures, so a later run fetches again.
       context.cache = false;
       return undefined;
     }

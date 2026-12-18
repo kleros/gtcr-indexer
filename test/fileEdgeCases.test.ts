@@ -68,6 +68,13 @@ describe("Unusual files", () => {
       }))
     ).to.have.deep.members([
       {
+        label: "-",
+        value: "-",
+        description: "-",
+        itemType: "-",
+        isIdentifier: false,
+      },
+      {
         label: "Name",
         value: "X",
         description: "About Name",
@@ -85,14 +92,19 @@ describe("Unusual files", () => {
         label: "Logo",
         value: "Z",
         description: "About Logo",
-        itemType: "-",
+        itemType: "5",
         isIdentifier: false,
       },
     ]);
   });
 
-  it("are not used when the columns or the values are missing", async () => {
-    for (const file of [{ columns: [] }, { values: {} }, "text"]) {
+  it("are used without values, but not without columns", async () => {
+    chain.files["item.json"] = { columns: [] };
+    expect(
+      (await runEffect(fetchItemData, { ipfsHash: "item.json" })).output
+    ).to.deep.equal({ columns: [], values: undefined });
+
+    for (const file of [{ values: {} }, "text"]) {
       chain.files["item.json"] = file;
 
       expect(
@@ -264,11 +276,11 @@ describe("Unusual files", () => {
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify(file));
       };
-    for (let i = 0; i < 100; i++) chain.files[`${i}.json`] = serveAfter(20_000);
+    for (let i = 0; i < 100; i++) chain.files[`${i}.json`] = serveAfter(12_000);
     let downloads = 0;
     chain.files["waiting.json"] = ((res, gateway) => {
       downloads++;
-      serveAfter(15_000)(res, gateway);
+      serveAfter(10_000)(res, gateway);
     }) satisfies Serve;
 
     const names = [...Object.keys(chain.files)];

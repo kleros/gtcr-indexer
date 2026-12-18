@@ -1,4 +1,4 @@
-import { EffectContext } from "envio";
+import { EffectContext, S } from "envio";
 import axios from "axios";
 import https from "https";
 import { limitConcurrency } from "../limitConcurrency";
@@ -6,13 +6,34 @@ import { limitConcurrency } from "../limitConcurrency";
 const httpsAgent = new https.Agent({
   // rejectUnauthorized: false, // Disable TLS cert check for debug
   keepAlive: true,
+  maxSockets: 100,
 });
 
-const RETRY_DELAY_MS = 5000;
-const GATEWAY_TIMEOUT_MS = 30_000;
+// How long to wait for one gateway. A file the CDN cannot locate takes about
+// 55 s to fail, and blocks indexing meanwhile. Item files give up sooner
+// (ITEM_REQUEST_TIMEOUT_MS) because a failed item is fetched again later (see
+// mappings/helpers/itemMetadata.ts). List and evidence files are read only
+// once, so they wait long enough for a slow gateway.
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+export const ITEM_REQUEST_TIMEOUT_MS = 15_000;
+const RETRY_DELAY_MS = 5_000;
 const MAX_FILE_BYTES = 5_000_000;
 
 const whenDownloadIsFree = limitConcurrency(100);
+
+// Tried in order when the Kleros CDN fails. ipfs.io and dweb.link now answer
+// every server request with 429, and cloudflare-ipfs.com no longer resolves.
+const DEFAULT_FALLBACK_GATEWAYS = ["https://gateway.pinata.cloud/ipfs"];
+
+/** Comma-separated gateways in ENVIO_IPFS_FALLBACK_GATEWAYS replace the default. */
+export function fallbackGateways(): string[] {
+  const configured = process.env.ENVIO_IPFS_FALLBACK_GATEWAYS;
+  if (configured === undefined) return DEFAULT_FALLBACK_GATEWAYS;
+  return configured
+    .split(",")
+    .map((gateway) => gateway.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+}
 
 const TEXT_POSTGRES_REFUSES = /[\u0000\ud800-\udfff]/gu;
 
@@ -52,56 +73,94 @@ export const keepUsableFields = (
     : fields;
 };
 
-async function fetchFromEndpoint(
+export type FetchOptions = {
+  timeoutMs?: number;
+  /** Turns a downloaded file into one the schema and the database accept. */
+  clean?: (file: unknown) => unknown;
+  retry?: boolean;
+};
+
+async function fetchFromEndpoint<T extends object>(
   endpoint: string,
   ipfsHash: string,
-  context: EffectContext
-): Promise<unknown> {
+  context: EffectContext,
+  schema: S.Schema<T>,
+  { timeoutMs, clean }: Required<Omit<FetchOptions, "retry">>
+): Promise<T | null> {
+  const url = `${endpoint}/${ipfsHash}`;
   try {
-    const response = await whenDownloadIsFree(() =>
-      axios.get(`${endpoint}/${ipfsHash}`, {
+    const { data } = await whenDownloadIsFree(() =>
+      axios.get<unknown>(url, {
         httpsAgent,
-        signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
         maxContentLength: MAX_FILE_BYTES,
       })
     );
 
-    if (response.data) {
-      context.log.info(`Fetched ${endpoint}/${ipfsHash}`);
-      return response.data;
-    } else {
-      throw new Error("Unable to fetch from endpoint");
+    // A gateway can return HTML or an error object with HTTP 200. HTML fails
+    // the schema. An object with none of the schema's fields is a gateway
+    // error if it has an "error" key; otherwise it is a file that just lacks
+    // them, which is saved as it is.
+    const parsed = S.parseOrThrow(clean(data), schema);
+    if (Object.values(parsed).some((value) => value !== undefined)) {
+      return parsed;
     }
-  } catch (e) {
-    context.log.warn(`Unable to fetch from ${endpoint}/${ipfsHash} : ${e}`);
+    if (!(typeof data === "object" && data !== null && "error" in data)) {
+      context.log.warn(`No recognized fields in ${url}; saved as it is`);
+      return parsed;
+    }
+    context.log.warn(`Gateway error object from ${url}`);
+  } catch (error) {
+    context.log.warn(
+      axios.isAxiosError(error)
+        ? `IPFS request failed: ${url}: ${error.response?.status ?? error.code ?? error.name}`
+        : `Invalid IPFS metadata: ${url}: ${error}`
+    );
   }
   return null;
 }
 
-export async function tryFetchIpfsFile(
-  tokenId: string,
+/**
+ * Fetches an IPFS file from the Kleros CDN, then from the fallback gateways,
+ * and returns the first response that matches the schema. Throws if none does.
+ */
+export async function tryFetchIpfsFile<T extends object>(
+  ipfsHash: string,
   context: EffectContext,
-  retry = true
-): Promise<unknown> {
+  schema: S.Schema<T>,
+  {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    clean = (file) => file,
+    retry = false,
+  }: FetchOptions = {}
+): Promise<T> {
   const endpoints = [
     process.env.ENVIO_KLEROS_CDN_LINK || "",
-    "https://ipfs.io/ipfs",
-  ];
+    ...fallbackGateways(),
+  ].filter(Boolean);
+  if (endpoints.length === 0) {
+    throw new Error(
+      "No IPFS gateway configured: set ENVIO_KLEROS_CDN_LINK or ENVIO_IPFS_FALLBACK_GATEWAYS"
+    );
+  }
 
-  for (const endpoint of endpoints) {
-    if (!endpoint) continue;
-
-    const metadata = await fetchFromEndpoint(endpoint, tokenId, context);
-    if (metadata) {
-      return metadata;
+  for (let attempt = 1; attempt <= (retry ? 2 : 1); attempt++) {
+    if (attempt > 1) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
+    for (const endpoint of endpoints) {
+      const metadata = await fetchFromEndpoint(
+        endpoint,
+        ipfsHash,
+        context,
+        schema,
+        { timeoutMs, clean }
+      );
+      if (metadata) {
+        return metadata;
+      }
     }
   }
 
-  if (retry) {
-    await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-    return tryFetchIpfsFile(tokenId, context, false);
-  }
-
-  context.log.warn(`No gateway served IPFS file ${tokenId}`);
-  return null;
+  throw new Error(`Unable to fetch valid metadata for ${ipfsHash} from any IPFS gateway`);
 }

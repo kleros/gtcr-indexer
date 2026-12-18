@@ -21,6 +21,7 @@ export const fetchEvidenceData = experimental_createEffect(
     input: {
       ipfsHash: S.string,
     },
+    // Rejects null, so failures cached by older versions are fetched again.
     output: S.optional(evidenceSchema),
     cache: true,
   },
@@ -29,18 +30,15 @@ export const fetchEvidenceData = experimental_createEffect(
     if (!fitsCacheKey(ipfsHash)) context.cache = false;
 
     try {
-      const data = await tryFetchIpfsFile(ipfsHash, context);
-
-      const parsed = S.parseOrThrow(
-        keepUsableFields(data, (value) => typeof value === "string"),
-        evidenceSchema
-      );
-
-      return parsed;
+      return await tryFetchIpfsFile(ipfsHash, context, evidenceSchema, {
+        clean: (file) => keepUsableFields(file, (value) => typeof value === "string"),
+        retry: true,
+      });
     } catch (err) {
       if (err instanceof Error) {
         context.log.warn(`Unusable evidence file ${ipfsHash}: ${err.message}`);
       }
+      // Don't cache failures, so a later run fetches again.
       context.cache = false;
       return undefined;
     }

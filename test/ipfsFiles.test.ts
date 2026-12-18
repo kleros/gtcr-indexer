@@ -166,7 +166,7 @@ describe("Files from IPFS", () => {
         label: "Name",
         description: "The name",
       });
-      expect(output?.columns[1].label).to.equal("Other");
+      expect(output?.columns[1]?.label).to.equal("Other");
       expect(output?.values).to.deep.equal({ Name: "XYZ", Other: "ok 😀" });
     });
 
@@ -241,7 +241,7 @@ describe("Files from IPFS", () => {
           ipfsHash: "registry.json",
         });
 
-        expect(item.output?.columns[0].label, `case ${i}`).to.equal(key.clean);
+        expect(item.output?.columns[0]?.label, `case ${i}`).to.equal(key.clean);
         expect(item.output?.values, `case ${i}`).to.deep.equal({
           [key.clean]: value.clean,
         });
@@ -441,8 +441,8 @@ describe("Files from IPFS", () => {
       }
     });
 
-    it("drops a body that is still arriving after 30 seconds", async function () {
-      this.timeout(150_000);
+    it("drops an item body that is still arriving after 15 seconds", async function () {
+      this.timeout(90_000);
       restoreWaits();
       const [inTime, late, lateEverywhere] = ["ab", "cd", "ef"].map(
         (byte) => "0x" + byte.repeat(32)
@@ -458,21 +458,21 @@ describe("Files from IPFS", () => {
           res.setHeader("content-type", "application/json");
           for (let second = 0; second < seconds; second++) {
             if (res.destroyed) return;
-            if (second >= 15) res.write(" ");
+            if (second >= 8) res.write(" ");
             await realWait(1_000);
           }
           res.end(JSON.stringify(itemFile({ Name: "Slow" })));
         };
       const backup = send(JSON.stringify(itemFile({ Name: "Backup" })), false);
       chain.files["in-time.json"] = byGateway({
-        first: trickle("in time", 27),
+        first: trickle("in time", 12),
         backup,
       });
       chain.files["late.json"] = byGateway({
-        first: trickle("late", 45),
+        first: trickle("late", 25),
         backup,
       });
-      const lateThenMissing = [trickle("late everywhere", 45)];
+      const lateThenMissing = [trickle("late everywhere", 25)];
       chain.files["late-everywhere.json"] = byGateway({
         first: (res, gateway) =>
           (lateThenMissing.pop() ?? notFound)(res, gateway),
@@ -489,27 +489,46 @@ describe("Files from IPFS", () => {
       expect(valuesOf(db, late)).to.deep.equal({ Name: "Backup" });
       expect(indexedItem(db, lateEverywhere)?.status).to.equal("Registered");
       expect(propsOf(db, lateEverywhere)).to.deep.equal([]);
-      expect(openSeconds["late"]).to.be.at.most(33);
-      expect(openSeconds["late everywhere"]).to.be.at.most(33);
+      expect(openSeconds["late"]).to.be.at.most(18);
+      expect(openSeconds["late everywhere"]).to.be.at.most(18);
     });
   });
 
   describe("A10: a failed download", () => {
-    it("is tried again, so a file that loads later is stored with its data", async () => {
+    const failOnce = (body: unknown) => {
       const failed = new Set<Gateway>();
-      const db = await indexItem(((res, gateway) => {
+      return ((res, gateway) => {
         if (failed.has(gateway)) {
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(itemFile({ Name: "X" })));
+          res.end(JSON.stringify(body));
           return;
         }
         failed.add(gateway);
         res.statusCode = 504;
         res.end();
-      }) satisfies Serve);
+      }) satisfies Serve;
+    };
 
-      expect(valuesOf(db)).to.deep.equal({ Name: "X" });
-      expect([...failed]).to.have.members(["first", "backup"]);
+    it("of an evidence or registry file is tried again, so a file that loads later is stored", async () => {
+      chain.files["evidence.json"] = failOnce({ title: "X" });
+      chain.files["registry.json"] = failOnce({ metadata: { tcrTitle: "X" } });
+
+      const evidence = await runEffect(fetchEvidenceData, {
+        ipfsHash: "evidence.json",
+      });
+      const registry = await runEffect(fetchRegistryMetadata, {
+        ipfsHash: "registry.json",
+      });
+
+      expect(evidence.output?.title).to.equal("X");
+      expect(registry.output?.metadata?.tcrTitle).to.equal("X");
+    });
+
+    it("of an item file is not tried again at once, so the item waits for a later fetch", async () => {
+      const db = await indexItem(failOnce(itemFile({ Name: "X" })));
+
+      expect(indexedItem(db, itemID)?.status).to.equal("Registered");
+      expect(propsOf(db)).to.deep.equal([]);
     });
 
     const effects = {

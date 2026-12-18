@@ -185,7 +185,7 @@ Object.assign(https, {
     onResponse?: (res: IncomingMessage) => void
   ) => {
     const host = options.hostname ?? options.host;
-    if (host !== "ipfs.io") {
+    if (host !== "backup.example") {
       throw new Error(`Tests must not call ${host}`);
     }
     return http.request(
@@ -207,4 +207,5 @@ process.env.ENVIO_GNOSIS_RPC_URL = url;
 process.env.ENVIO_GNOSIS_FALLBACK_RPC_URL = url;
 process.env.ENVIO_RPC_BATCH_SIZE = "3";
 process.env.ENVIO_KLEROS_CDN_LINK = `${url}/ipfs`;
+process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "https://backup.example/ipfs";
 process.env.LOG_LEVEL ??= "fatal";

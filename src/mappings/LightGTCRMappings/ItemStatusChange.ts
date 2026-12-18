@@ -13,11 +13,22 @@ import {
   REQUESTER_CODE,
 } from "../../utils";
 import { getItemInfo } from "../../utils/contract/getItemInfo";
+import {
+  refetchMissingItemMetadata,
+  sweepMissingItemMetadata,
+} from "../helpers/itemMetadata";
 import { getCountedStatus, updateCounters } from "../helpers/updateCounters";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 
 LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
   loader: async ({ event, context }) => {
+    await sweepMissingItemMetadata(
+      event.chainId,
+      event.block.number,
+      event.block.timestamp,
+      context
+    );
+
     const graphItemID =
       event.params._itemID + "@" + event.srcAddress.toLowerCase();
 
@@ -42,7 +53,13 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
         registry,
         context
       );
-      context.LItem.set({ ...item, disputed: false, status });
+      context.LItem.set(
+        await refetchMissingItemMetadata(
+          { ...item, disputed: false, status },
+          event.block.number,
+          context
+        )
+      );
       return;
     }
 
@@ -170,7 +187,9 @@ LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
       }
     }
 
-    context.LItem.set(updatedItem);
+    context.LItem.set(
+      await refetchMissingItemMetadata(updatedItem, event.block.number, context)
+    );
     context.LRequest.set(updatedRequest);
   },
 
