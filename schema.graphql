@@ -195,7 +195,8 @@ type MissingItemMetadata {
   "Same as the item's id."
   id: ID!
   item: LItem!
-  chainId: Int! @index
+  "The item's chain id while sweeps retry it; 0 once they have given up. A resolution of the item still retries it."
+  sweepChainId: Int! @index
   "How many times the fetch has failed, including the first one at NewItem."
   attempts: Int!
   "The first block at which the next attempt may run."

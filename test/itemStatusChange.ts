@@ -109,7 +109,7 @@ function seed(entries: number[]) {
     db = db.entities.MissingItemMetadata.set({
       id: idOf(n),
       item_id: idOf(n),
-      chainId: 100,
+      sweepChainId: 100,
       attempts: 1,
       nextAttemptBlock: 0n,
     });

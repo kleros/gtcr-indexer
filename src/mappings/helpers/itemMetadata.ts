@@ -40,13 +40,14 @@ const MAX_DELAY_SWEEPS = 144;
 
 /**
  * The most items one sweep fetches. They run in parallel, so a sweep takes
- * about as long as one fetch, and a backlog left by a resync clears quickly.
+ * about as long as one fetch, and a backlog left by a resync clears in one.
  */
-export const MAX_FETCHES_PER_SWEEP = 25;
+export const MAX_FETCHES_PER_SWEEP = 50;
 
 /**
- * After this many failed attempts (about 13 days of retries), the item is
- * dropped from the retry list: its file is most likely gone from IPFS.
+ * After this many failed attempts (about 13 days of retries), sweeps give up:
+ * the file is most likely gone from IPFS. The entry stays, out of the sweep's
+ * query, so a later resolution of the item still retries it.
  */
 export const MAX_SWEEP_ATTEMPTS = 20;
 
@@ -124,20 +125,23 @@ export function withItemMetadata(
 }
 
 /** Called by NewItem when the first fetch fails. */
-export function recordMissingItemMetadata(
+export async function recordMissingItemMetadata(
   item: LItem,
   blockNumber: number,
   context: Pick<loaderContext, "MissingItemMetadata" | "log">
-): void {
+): Promise<void> {
   // Inline test data will never be on IPFS.
   if (!isIpfsPath(extractPath(item.data))) {
     context.log.warn(`Item ${item.id} data is not an IPFS path; not retried`);
     return;
   }
+  // The contract emits NewItem again when an item removed directly is added
+  // again directly. Keep the retries it already has: same data, same file.
+  if (await context.MissingItemMetadata.get(item.id)) return;
   context.MissingItemMetadata.set({
     id: item.id,
     item_id: item.id,
-    chainId: item.chainId,
+    sweepChainId: item.chainId,
     attempts: 1,
     nextAttemptBlock: nextAttemptBlock(item.chainId, blockNumber, 1),
   });
@@ -182,15 +186,15 @@ export async function refetchMissingItemMetadata(
   if (!metadata) {
     if (!scheduleNextAttempt) return item;
     const attempts = missing.attempts + 1;
-    if (attempts >= MAX_SWEEP_ATTEMPTS) {
-      context.MissingItemMetadata.deleteUnsafe(missing.id);
+    const givingUp = attempts >= MAX_SWEEP_ATTEMPTS;
+    if (givingUp) {
       context.log.warn(
-        `Gave up on metadata for item ${item.id} after ${attempts} failed attempts`
+        `Stopped sweeping for the metadata of item ${item.id} after ${attempts} failed attempts`
       );
-      return item;
     }
     context.MissingItemMetadata.set({
       ...missing,
+      sweepChainId: givingUp ? 0 : missing.sweepChainId,
       attempts,
       nextAttemptBlock: nextAttemptBlock(item.chainId, blockNumber, attempts),
     });
@@ -230,7 +234,7 @@ export async function sweepMissingItemMetadata(
   if (lastSweep && blockNumber < lastSweep.lastSweepBlock + interval) return;
   context.MissingItemMetadataSweep.set({ id: sweepId, lastSweepBlock: blockNumber });
 
-  const entries = await context.MissingItemMetadata.getWhere.chainId.eq(chainId);
+  const entries = await context.MissingItemMetadata.getWhere.sweepChainId.eq(chainId);
   const due = entries
     .filter((entry) => entry.nextAttemptBlock <= BigInt(blockNumber))
     .sort((a, b) => (a.nextAttemptBlock < b.nextAttemptBlock ? -1 : 1))

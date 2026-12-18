@@ -20,18 +20,18 @@ import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 
 LightGeneralizedTCR.ItemStatusChange.handlerWithLoader({
   loader: async ({ event, context }) => {
-    try {
-      // Light Curate's most frequent event drives the retries of items
-      // registered without metadata. Errors there must not stop this event.
-      await sweepMissingItemMetadata(
-        event.chainId,
-        event.block.number,
-        event.block.timestamp,
-        context
-      ).catch((error) =>
-        context.log.warn(`Sweeping missing item metadata failed: ${error}`)
-      );
+    // Light Curate's most frequent event drives the retries of items
+    // registered without metadata. A failed fetch is handled inside; outside
+    // the try below, a storage error stops the batch instead of being logged
+    // and losing this interval's sweep.
+    await sweepMissingItemMetadata(
+      event.chainId,
+      event.block.number,
+      event.block.timestamp,
+      context
+    );
 
+    try {
       const graphItemID =
         event.params._itemID + "@" + event.srcAddress.toLowerCase();
 

@@ -56,7 +56,7 @@ const blankItem = (n = 0, data = `/ipfs/${CID}`): LItem => ({
 const entryFor = (item: LItem, attempts = 1, next = 0n): MissingItemMetadata => ({
   id: item.id,
   item_id: item.id,
-  chainId: item.chainId,
+  sweepChainId: item.chainId,
   attempts,
   nextAttemptBlock: next,
 });
@@ -96,9 +96,9 @@ function fakeContext(
     MissingItemMetadata: {
       ...missing,
       getWhere: {
-        chainId: {
+        sweepChainId: {
           eq: async (chainId: number) =>
-            [...missing.map.values()].filter((entry) => entry.chainId === chainId),
+            [...missing.map.values()].filter((entry) => entry.sweepChainId === chainId),
         },
       },
     },
@@ -190,16 +190,25 @@ describe("IPFS paths", () => {
 });
 
 describe("recordMissingItemMetadata", () => {
-  it("records an item on IPFS for a retry about ten minutes later", () => {
+  it("records an item on IPFS for a retry about ten minutes later", async () => {
     const { context, missing } = fakeContext();
     const item = blankItem();
-    recordMissingItemMetadata(item, 1000, context);
+    await recordMissingItemMetadata(item, 1000, context);
     assert.deepEqual(missing.get(item.id), entryFor(item, 1, 1120n));
   });
 
-  it("skips inline test data, which will never be on IPFS", () => {
+  it("keeps the retries an item already has", async () => {
+    // A re-emitted NewItem (removed, then added again directly) fails again.
+    const item = blankItem();
+    const given = { ...entryFor(item, MAX_SWEEP_ATTEMPTS, 500n), sweepChainId: 0 };
+    const { context, missing } = fakeContext({ missing: [given] });
+    await recordMissingItemMetadata(item, 1000, context);
+    assert.deepEqual(missing.get(item.id), given);
+  });
+
+  it("skips inline test data, which will never be on IPFS", async () => {
     const { context, missing } = fakeContext();
-    recordMissingItemMetadata(blankItem(0, '{"repo":"x"}'), 1000, context);
+    await recordMissingItemMetadata(blankItem(0, '{"repo":"x"}'), 1000, context);
     assert.equal(missing.size, 0);
   });
 });
@@ -305,19 +314,48 @@ describe("sweepMissingItemMetadata", () => {
     assert.equal(sweeps.size, 0);
   });
 
-  it("drops an item after MAX_SWEEP_ATTEMPTS failures", async () => {
+  it("stops sweeping an item after MAX_SWEEP_ATTEMPTS failures", async () => {
     const item = blankItem();
-    const { context, missing } = fakeContext({
+    const { context, missing, fetches } = fakeContext({
       items: [item],
-      missing: [entryFor(item, MAX_SWEEP_ATTEMPTS - 2, 0n)],
+      missing: [entryFor(item, MAX_SWEEP_ATTEMPTS - 1, 0n)],
       fetched: undefined,
     });
     await sweepMissingItemMetadata(100, 10_000, now, context, now);
-    assert.equal(missing.get(item.id)?.attempts, MAX_SWEEP_ATTEMPTS - 1);
-    // The last attempt fails too: the entry goes, and sweeps never load it again.
-    missing.set(item.id, { ...missing.get(item.id)!, nextAttemptBlock: 0n });
-    await sweepMissingItemMetadata(100, 20_000, now, context, now);
+    // The last attempt fails: the entry leaves the sweep's query.
+    assert.equal(fetches.length, 1);
+    assert.equal(missing.get(item.id)?.attempts, MAX_SWEEP_ATTEMPTS);
+    assert.equal(missing.get(item.id)?.sweepChainId, 0);
+    await sweepMissingItemMetadata(100, 1_000_000, now, context, now);
+    assert.equal(fetches.length, 1);
+  });
+
+  it("still retries an item past the cap when it resolves", async () => {
+    const item = blankItem();
+    const { context, missing } = fakeContext({
+      items: [item],
+      missing: [{ ...entryFor(item, MAX_SWEEP_ATTEMPTS), sweepChainId: 0 }],
+    });
+    const updated = await refetchMissingItemMetadata(item, 10_000, context);
+    assert.equal(updated.key1, "FeeDistributor V2");
     assert.equal(missing.size, 0);
+  });
+
+  it("lets storage errors through, but not failed fetches", async () => {
+    // Storage errors must stop the batch; a failed fetch is just one attempt.
+    const item = blankItem();
+    const failing = fakeContext({ items: [item], missing: [entryFor(item)], fetched: new Error("504") });
+    await sweepMissingItemMetadata(100, 10_000, now, failing.context, now);
+    assert.equal(failing.missing.get(item.id)?.attempts, 2);
+
+    const { context } = fakeContext({ items: [item], missing: [entryFor(item)] });
+    context.MissingItemMetadata.getWhere.sweepChainId.eq = async () => {
+      throw new Error("storage down");
+    };
+    await assert.rejects(
+      sweepMissingItemMetadata(100, 10_000, now, context, now),
+      /storage down/
+    );
   });
 
   it("forgets entries whose item no longer exists", async () => {

@@ -56,7 +56,7 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
     if (!itemMetadata) {
       context.LItem.set(item);
       // Fetched again later, so search can find the item.
-      recordMissingItemMetadata(item, event.block.number, context);
+      await recordMissingItemMetadata(item, event.block.number, context);
       return;
     }
 
