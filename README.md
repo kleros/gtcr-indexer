@@ -298,7 +298,7 @@ The indexer reads contract state at the block of each event. Each RPC must:
 - Keep up with the chain head, so it has every block the indexer reaches during live indexing.
 - Accept JSON-RPC batches of `ENVIO_RPC_BATCH_SIZE` calls.
 
-A read that the contract reverts stores a default value. Any other failed read, after the RPC client's retries, stops the indexer instead of storing a wrong value. Restart it once the RPC answers again.
+A read of a list contract that viem reports as a revert stores a default value. viem also reports an RPC's "Internal error" (-32603) as a revert. Any other failed list read, after viem's retries, stops the indexer instead of storing a wrong value. Restart it once the RPC answers again. A failed arbitrator read stores a default value and is not cached, so a later run reads it again.
 
 ### Network Configuration
 

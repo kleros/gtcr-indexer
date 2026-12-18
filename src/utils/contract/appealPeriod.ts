@@ -34,10 +34,12 @@ export const appealPeriod = experimental_createEffect(
           blockNumber: BigInt(blockNumber),
           args: [disputeID],
         }),
-      (error) =>
+      (error) => {
+        context.cache = false;
         context.log.error(
           `Error fetching appealPeriod details from arbitrator : ${contractAddress} disputeID: ${disputeID}, ${error}`
-        )
+        );
+      }
     );
     const [appealPeriodStart, appealPeriodEnd] = result;
 

@@ -33,10 +33,12 @@ export const getArbitrationCost = experimental_createEffect(
           blockNumber: BigInt(blockNumber),
           args: [extraData as `0x${string}`],
         }),
-      (error) =>
+      (error) => {
+        context.cache = false;
         context.log.error(
           `Error fetching arbitration cost details from arbitrator : ${contractAddress}, ${error}`
-        )
+        );
+      }
     );
 
     return result;

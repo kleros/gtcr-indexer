@@ -31,10 +31,12 @@ export const currentRuling = experimental_createEffect(
           blockNumber: BigInt(blockNumber),
           args: [disputeID],
         }),
-      (error) =>
+      (error) => {
+        context.cache = false;
         context.log.error(
           `Error fetching currentRuling details from arbitrator : ${contractAddress}, disputeID: ${disputeID}, ${error}`
-        )
+        );
+      }
     );
 
     return result;

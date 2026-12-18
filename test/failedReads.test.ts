@@ -10,6 +10,8 @@ import {
 import { expect } from "chai";
 import { encodeErrorResult, Hex, parseAbi } from "viem";
 import { getClient } from "../src/utils/client";
+import { getArbitrationCost } from "../src/utils/contract/getArbitrationCost";
+import { runEffect } from "./helpers/effects";
 import { readContractOr } from "../src/utils/contract/readContractOr";
 import {
   arbitrator,
@@ -105,8 +107,8 @@ describe("Failed contract reads", () => {
 
   describe("A3: caused by the called contract", () => {
     for (const [name, block] of [
-      ["in a multicall", FIRST_BLOCK],
-      ["read on its own", BLOCK_BEFORE_MULTICALL],
+      ["after the Multicall3 deploy block", FIRST_BLOCK],
+      ["before the Multicall3 deploy block", BLOCK_BEFORE_MULTICALL],
     ] as const) {
       it(`uses the fallback and requests no URL for an OffchainLookup revert ${name}`, async () => {
         await startAt(block);
@@ -121,7 +123,7 @@ describe("Failed contract reads", () => {
       });
     }
 
-    it("keeps the other reads when one runs the multicall out of gas", async () => {
+    it("keeps the other reads when an arbitrator read runs out of gas", async () => {
       chain.reads.appealPeriod = () => failsWholeCall(-32003, "out of gas");
 
       expect(await appealRound()).to.deep.equal({
@@ -146,6 +148,21 @@ describe("Failed contract reads", () => {
         });
       });
     }
+
+    it("does not cache the fallback of a failed arbitrator read", async () => {
+      const readCost = () =>
+        runEffect(getArbitrationCost, {
+          contractAddress: arbitrator,
+          chainId: 100,
+          blockNumber: FIRST_BLOCK,
+          extraData: "0x",
+        });
+      chain.reads.arbitrationCost = () => revertsWith("0x");
+      expect(await readCost()).to.deep.equal({ output: 0n, cached: false });
+
+      chain.reads.arbitrationCost = () => 7n;
+      expect(await readCost()).to.deep.equal({ output: 7n, cached: true });
+    });
 
     it("falls back for exactly the reads that the arbitrator fails", async () => {
       const inMulticall = [
