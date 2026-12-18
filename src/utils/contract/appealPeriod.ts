@@ -1,5 +1,5 @@
 import { ZERO } from "..";
-import { getClient } from "../client";
+import { getUnbatchedClient } from "../client";
 import { getArbitratorContract } from "./contracts";
 import { experimental_createEffect, S } from "envio";
 import { readUntrustedContractOr } from "./readContractOr";
@@ -22,7 +22,7 @@ export const appealPeriod = experimental_createEffect(
   async ({ input, context }) => {
     const { contractAddress, chainId, blockNumber, disputeID } = input;
     const arbitrator = getArbitratorContract(contractAddress);
-    const client = getClient(chainId);
+    const client = getUnbatchedClient(chainId);
 
     // appealPeriodStart, appealPeriodEnd
     const result = await readUntrustedContractOr<readonly [bigint, bigint]>(

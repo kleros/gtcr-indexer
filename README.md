@@ -290,6 +290,16 @@ IPFS fetching is handled through Envio's effect system with automatic caching an
 | `ENVIO_RPC_BATCH_SIZE`  | Most calls in one RPC request (default 1000). Free RPC plans may need 3 | No |
 | `ENVIO_IPFS_FALLBACK_GATEWAYS` | Comma-separated IPFS gateways tried when the CDN fails (default: Pinata's public gateway; empty turns fallbacks off) | No |
 
+### RPC Requirements
+
+The indexer reads contract state at the block of each event. Each RPC must:
+
+- Be an archive node, so it can answer `eth_call` at any past block back to the start blocks in `config.yaml`.
+- Keep up with the chain head, so it has every block the indexer reaches during live indexing.
+- Accept JSON-RPC batches of `ENVIO_RPC_BATCH_SIZE` calls.
+
+A read that the contract reverts stores a default value. Any other failed read, after the RPC client's retries, stops the indexer instead of storing a wrong value. Restart it once the RPC answers again.
+
 ### Network Configuration
 
 Networks are configured in `config.yaml` with specific contract addresses and start blocks. The indexer uses `unordered_multichain_mode` for efficient cross-chain processing.

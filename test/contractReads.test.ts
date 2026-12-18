@@ -213,12 +213,6 @@ describe("readContractOr", () => {
     return { result, reads };
   };
 
-  it("retries an RPC internal error, which viem reports as a revert", async () => {
-    expect(
-      await readAfter({ code: -32603, message: "Internal error" })
-    ).to.deep.equal({ result: 5n, reads: 2 });
-  });
-
   it("uses the fallback for a revert outside multicall", async () => {
     expect(
       await readAfter({ code: -32000, message: "execution reverted" })

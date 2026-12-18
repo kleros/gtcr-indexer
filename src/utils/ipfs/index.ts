@@ -1,7 +1,6 @@
 import { EffectContext, S } from "envio";
 import axios from "axios";
 import https from "https";
-import { limitConcurrency } from "../limitConcurrency";
 
 const httpsAgent = new https.Agent({
   // rejectUnauthorized: false, // Disable TLS cert check for debug
@@ -17,8 +16,6 @@ const httpsAgent = new https.Agent({
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 export const ITEM_REQUEST_TIMEOUT_MS = 15_000;
 const MAX_FILE_BYTES = 5_000_000;
-
-const whenDownloadIsFree = limitConcurrency(100);
 
 // Tried in order when the Kleros CDN fails. ipfs.io and dweb.link now answer
 // every server request with 429, and cloudflare-ipfs.com no longer resolves.
@@ -87,13 +84,11 @@ async function fetchFromEndpoint<T extends object>(
 ): Promise<T | null> {
   const url = `${endpoint}/${ipfsHash}`;
   try {
-    const { data } = await whenDownloadIsFree(() =>
-      axios.get<unknown>(url, {
-        httpsAgent,
-        signal: AbortSignal.timeout(timeoutMs),
-        maxContentLength: MAX_FILE_BYTES,
-      })
-    );
+    const { data } = await axios.get<unknown>(url, {
+      httpsAgent,
+      signal: AbortSignal.timeout(timeoutMs),
+      maxContentLength: MAX_FILE_BYTES,
+    });
 
     // A gateway can return HTML or an error object with HTTP 200. HTML fails
     // the schema. An object with none of the schema's fields is a gateway

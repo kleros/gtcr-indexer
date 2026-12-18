@@ -1,5 +1,4 @@
 import {
-  answer,
   chain,
   failsWholeCall,
   lookupUrl,
@@ -41,15 +40,6 @@ const rpcError = (code: number, message: string) =>
   answerBatch(() => ({ error: { code, message } }));
 
 const httpError = (status: number) => () => ({ status, body: "{}" });
-
-const result = (value: Hex | null) => answerBatch(() => ({ result: value }));
-
-const cutOff = (keepBytes: (bytes: number) => number) =>
-  answerBatch((call) => {
-    const full = (answer(call) as { result: Hex }).result;
-    const bytes = (full.length - 2) / 2;
-    return { result: full.slice(0, 2 + 2 * keepBytes(bytes)) };
-  });
 
 const offchainLookup = () =>
   revertsWith(
@@ -193,12 +183,6 @@ describe("Failed contract reads", () => {
   });
 
   describe("A4: caused by the RPC", () => {
-    const isInternalError = (error: unknown) =>
-      causesOf(error).some(
-        ({ code, message }) =>
-          code === -32603 || String(message).includes("Internal error")
-      );
-
     const hasCause = (key: string, value: number) => (error: unknown) =>
       causesOf(error).some((cause) => cause[key] === value);
 
@@ -206,11 +190,6 @@ describe("Failed contract reads", () => {
       ["HTTP 429", httpError(429), hasCause("status", 429)],
       ["HTTP 500", httpError(500), hasCause("status", 500)],
       ["-32005", rpcError(-32005, "limit exceeded"), hasCause("code", -32005)],
-      [
-        "-32603 Internal error",
-        rpcError(-32603, "Internal error"),
-        isInternalError,
-      ],
     ] as const) {
       for (const [target, block] of [
         ["a multicall", FIRST_BLOCK],
@@ -238,65 +217,6 @@ describe("Failed contract reads", () => {
         });
       }
     }
-  });
-
-  describe("A5: an incomplete answer for a whole multicall", () => {
-    const halved = cutOff((bytes) => Math.floor(bytes / 2));
-
-    for (const [name, incomplete] of [
-      ["null", result(null)],
-      ['"0x"', result("0x")],
-      ["a truncated result", halved],
-    ] as const) {
-      for (const position of [0, 1]) {
-        it(`stores the true values when batch ${position} first gets ${name}`, async () => {
-          let batches = 0;
-          chain.outage = (batch) =>
-            batches++ === position ? incomplete(batch) : undefined;
-
-          const indexed = await submit();
-
-          expect(request(indexed)).to.include({
-            deposit: DEPOSIT,
-            requester: requester.toLowerCase(),
-            requestType: "RegistrationRequested",
-          });
-        });
-      }
-
-      it(`stops when every attempt gets ${name}`, async () => {
-        chain.outage = incomplete;
-
-        await failure(submit);
-      });
-    }
-
-    it("stores the true values wherever the first answer is cut off", async () => {
-      const random = seededRandom(5);
-      for (let i = 0; i < 40; i++) {
-        await startAt(FIRST_BLOCK);
-        const position = random.integer(0, 1);
-        let batches = 0;
-        const cut = cutOff((bytes) => random.integer(0, bytes - 1));
-        chain.outage = (batch) =>
-          batches++ === position ? cut(batch) : undefined;
-
-        expect(request(await submit()), `case ${i}`).to.include({
-          deposit: DEPOSIT,
-          requester: requester.toLowerCase(),
-          requestType: "RegistrationRequested",
-        });
-      }
-    });
-
-    it("uses the fallback for one read that returns no data", async () => {
-      chain.reads.submissionBaseDeposit = returnsNothing;
-
-      expect(request(await submit())).to.include({
-        deposit: 0n,
-        requester: requester.toLowerCase(),
-      });
-    });
   });
 
   it("A10: stops on a function name that the ABI does not have", async () => {

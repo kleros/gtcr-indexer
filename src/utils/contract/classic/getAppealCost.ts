@@ -1,6 +1,6 @@
 import { experimental_createEffect, S } from "envio";
 import { getArbitratorContract } from "../contracts";
-import { getClient } from "../../client";
+import { getUnbatchedClient } from "../../client";
 import { fitsCacheKey } from "../../fitsCacheKey";
 import { ZERO } from "../..";
 import { readUntrustedContractOr } from "../readContractOr";
@@ -28,7 +28,7 @@ export const getAppealCost = experimental_createEffect(
     } = input;
     if (!fitsCacheKey(arbitratorExtraData)) context.cache = false;
     const contract = getArbitratorContract(contractAddress);
-    const client = getClient(chainId);
+    const client = getUnbatchedClient(chainId);
 
     // appealCost
     const result = await readUntrustedContractOr<bigint>(

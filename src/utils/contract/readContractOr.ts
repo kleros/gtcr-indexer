@@ -1,43 +1,42 @@
-import { isContractFailure, isSlowContract } from "./isContractFailure";
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  ExecutionRevertedError,
+} from "viem";
 
-const RETRY_DELAYS_MS = [1000, 2000, 4000];
+const isRevert = (error: unknown) =>
+  error instanceof BaseError &&
+  error.walk(
+    (cause) =>
+      cause instanceof ContractFunctionRevertedError ||
+      cause instanceof ExecutionRevertedError
+  ) !== null;
 
-async function readOr<T>(
+/** Returns the fallback when the contract reverts; any other error stops the indexer. */
+export const readContractOr = async <T>(
   fallback: T,
   read: () => Promise<T>,
-  onRejection: (error: unknown) => void,
-  isRejection: (error: unknown) => boolean
-): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await read();
-    } catch (error) {
-      if (isRejection(error)) {
-        onRejection(error);
-        return fallback;
-      }
-      if (attempt === RETRY_DELAYS_MS.length) throw error;
-      await new Promise((resolve) =>
-        setTimeout(resolve, RETRY_DELAYS_MS[attempt])
-      );
-    }
+  onRevert: (error: unknown) => void
+): Promise<T> => {
+  try {
+    return await read();
+  } catch (error) {
+    if (!isRevert(error)) throw error;
+    onRevert(error);
+    return fallback;
   }
-}
+};
 
-export const readContractOr = <T>(
+/** Returns the fallback on any error. For contracts that lists do not control, read through getUnbatchedClient. */
+export const readUntrustedContractOr = async <T>(
   fallback: T,
   read: () => Promise<T>,
-  onRejection: (error: unknown) => void
-) =>
-  readOr(
-    fallback,
-    read,
-    onRejection,
-    (error) => isContractFailure(error) && !isSlowContract(error)
-  );
-
-export const readUntrustedContractOr = <T>(
-  fallback: T,
-  read: () => Promise<T>,
-  onRejection: (error: unknown) => void
-) => readOr(fallback, read, onRejection, isContractFailure);
+  onError: (error: unknown) => void
+): Promise<T> => {
+  try {
+    return await read();
+  } catch (error) {
+    onError(error);
+    return fallback;
+  }
+};

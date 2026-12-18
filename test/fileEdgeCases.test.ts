@@ -265,32 +265,4 @@ describe("Unusual files", () => {
     });
     expect(cached).to.equal(true);
   });
-
-  it("get the full time limit after they wait for a free download", async function () {
-    this.timeout(90_000);
-    const file = { columns: [], values: {} };
-    const serveAfter =
-      (ms: number): Serve =>
-      async (res) => {
-        await realWait(ms);
-        res.setHeader("content-type", "application/json");
-        res.end(JSON.stringify(file));
-      };
-    for (let i = 0; i < 100; i++) chain.files[`${i}.json`] = serveAfter(12_000);
-    let downloads = 0;
-    chain.files["waiting.json"] = ((res, gateway) => {
-      downloads++;
-      serveAfter(10_000)(res, gateway);
-    }) satisfies Serve;
-
-    const names = [...Object.keys(chain.files)];
-    const loaded = await Promise.all(
-      names.map((ipfsHash) => runEffect(fetchItemData, { ipfsHash }))
-    );
-
-    expect(loaded.map(({ output }) => output)).to.deep.equal(
-      names.map(() => file)
-    );
-    expect(downloads).to.equal(1);
-  });
 });
