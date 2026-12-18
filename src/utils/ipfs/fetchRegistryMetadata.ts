@@ -62,7 +62,6 @@ export const fetchRegistryMetadata = experimental_createEffect(
     try {
       return await tryFetchIpfsFile(ipfsHash, context, registryMetadataSchema, {
         clean: withUsableFields,
-        retry: true,
       });
     } catch (err) {
       if (err instanceof Error) {

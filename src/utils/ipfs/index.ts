@@ -16,7 +16,6 @@ const httpsAgent = new https.Agent({
 // once, so they wait long enough for a slow gateway.
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 export const ITEM_REQUEST_TIMEOUT_MS = 15_000;
-const RETRY_DELAY_MS = 5_000;
 const MAX_FILE_BYTES = 5_000_000;
 
 const whenDownloadIsFree = limitConcurrency(100);
@@ -77,7 +76,6 @@ export type FetchOptions = {
   timeoutMs?: number;
   /** Turns a downloaded file into one the schema and the database accept. */
   clean?: (file: unknown) => unknown;
-  retry?: boolean;
 };
 
 async function fetchFromEndpoint<T extends object>(
@@ -85,7 +83,7 @@ async function fetchFromEndpoint<T extends object>(
   ipfsHash: string,
   context: EffectContext,
   schema: S.Schema<T>,
-  { timeoutMs, clean }: Required<Omit<FetchOptions, "retry">>
+  { timeoutMs, clean }: Required<FetchOptions>
 ): Promise<T | null> {
   const url = `${endpoint}/${ipfsHash}`;
   try {
@@ -131,7 +129,6 @@ export async function tryFetchIpfsFile<T extends object>(
   {
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     clean = (file) => file,
-    retry = false,
   }: FetchOptions = {}
 ): Promise<T> {
   const endpoints = [
@@ -144,21 +141,16 @@ export async function tryFetchIpfsFile<T extends object>(
     );
   }
 
-  for (let attempt = 1; attempt <= (retry ? 2 : 1); attempt++) {
-    if (attempt > 1) {
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-    }
-    for (const endpoint of endpoints) {
-      const metadata = await fetchFromEndpoint(
-        endpoint,
-        ipfsHash,
-        context,
-        schema,
-        { timeoutMs, clean }
-      );
-      if (metadata) {
-        return metadata;
-      }
+  for (const endpoint of endpoints) {
+    const metadata = await fetchFromEndpoint(
+      endpoint,
+      ipfsHash,
+      context,
+      schema,
+      { timeoutMs, clean }
+    );
+    if (metadata) {
+      return metadata;
     }
   }
 

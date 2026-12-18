@@ -509,26 +509,25 @@ describe("Files from IPFS", () => {
       }) satisfies Serve;
     };
 
-    it("of an evidence or registry file is tried again, so a file that loads later is stored", async () => {
-      chain.files["evidence.json"] = failOnce({ title: "X" });
-      chain.files["registry.json"] = failOnce({ metadata: { tcrTitle: "X" } });
-
-      const evidence = await runEffect(fetchEvidenceData, {
-        ipfsHash: "evidence.json",
-      });
-      const registry = await runEffect(fetchRegistryMetadata, {
-        ipfsHash: "registry.json",
-      });
-
-      expect(evidence.output?.title).to.equal("X");
-      expect(registry.output?.metadata?.tcrTitle).to.equal("X");
-    });
-
     it("of an item file is not tried again at once, so the item waits for a later fetch", async () => {
       const db = await indexItem(failOnce(itemFile({ Name: "X" })));
 
       expect(indexedItem(db, itemID)?.status).to.equal("Registered");
       expect(propsOf(db)).to.deep.equal([]);
+    });
+
+    it("of an evidence or registry file asks each gateway once", async () => {
+      const asked: Gateway[] = [];
+      chain.files["file.json"] = ((res, gateway) => {
+        asked.push(gateway);
+        res.statusCode = 504;
+        res.end();
+      }) satisfies Serve;
+
+      await runEffect(fetchEvidenceData, { ipfsHash: "file.json" });
+      await runEffect(fetchRegistryMetadata, { ipfsHash: "file.json" });
+
+      expect(asked).to.deep.equal(["first", "backup", "first", "backup"]);
     });
 
     const effects = {

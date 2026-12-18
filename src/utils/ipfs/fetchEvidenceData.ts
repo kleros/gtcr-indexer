@@ -32,7 +32,6 @@ export const fetchEvidenceData = experimental_createEffect(
     try {
       return await tryFetchIpfsFile(ipfsHash, context, evidenceSchema, {
         clean: (file) => keepUsableFields(file, (value) => typeof value === "string"),
-        retry: true,
       });
     } catch (err) {
       if (err instanceof Error) {
