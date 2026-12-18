@@ -9,6 +9,7 @@ import {
   ZERO,
   ZERO_ADDRESS,
 } from "../../utils";
+import { getItemInfo } from "../../utils/contract/getItemInfo";
 import { getRequestInfo } from "../../utils/contract/getRequestInfo";
 import { getRemovalBaseDeposit } from "../../utils/contract/getRemovalBaseDeposit";
 import { getSubmissionBaseDeposit } from "../../utils/contract/getSubmissionBaseDeposit";
@@ -20,6 +21,13 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
     const graphItemID =
       event.params._itemID + "@" + event.srcAddress.toLowerCase();
 
+    const itemInfo = await context.effect(getItemInfo, {
+      contractAddress: event.srcAddress,
+      chainId: event.chainId,
+      blockNumber: event.block.number,
+      itemID: event.params._itemID,
+    });
+
     const evidenceGroupID =
       event.params._evidenceGroupID.toString() +
       "@" +
@@ -28,6 +36,7 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       registry,
       item,
       evidenceGroup,
+      requestInfo,
       submissionBaseDeposit,
       removalBaseDeposit,
     ] = await Promise.all([
@@ -36,6 +45,14 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       context.EvidenceGroup.getOrCreate({
         id: evidenceGroupID,
         numberOfEvidence: ZERO,
+      }),
+      context.effect(getRequestInfo, {
+        contractAddress: event.srcAddress,
+        chainId: event.chainId,
+        blockNumber: event.block.number,
+        itemID: event.params._itemID,
+        // item.numberOfRequests is the count of requests, so we adjust for zero-based indexing
+        requestIndex: itemInfo.numberOfRequests - ONE,
       }),
       context.effect(getSubmissionBaseDeposit, {
         contractAddress: event.srcAddress,
@@ -59,15 +76,6 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       return;
     }
 
-    const requestIndex = item.numberOfRequests;
-    const requestInfo = await context.effect(getRequestInfo, {
-      contractAddress: event.srcAddress,
-      chainId: event.chainId,
-      blockNumber: event.block.number,
-      itemID: event.params._itemID,
-      requestIndex,
-    });
-
     const updatedItem: LItem = {
       ...item,
       numberOfRequests: item.numberOfRequests + ONE,
@@ -85,6 +93,7 @@ LightGeneralizedTCR.RequestSubmitted.handlerWithLoader({
       updatedItem.status
     );
 
+    const requestIndex = itemInfo.numberOfRequests - ONE;
     const requestID = graphItemID + "-" + requestIndex.toString();
 
     const request: LRequest = {

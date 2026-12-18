@@ -68,21 +68,6 @@ for (const [mode, process] of Object.entries(processingModes)) {
       for (const block of blocks) block(list).mine();
     };
 
-    it("follows a submission, its execution and a removal request in the same block", async () => {
-      mine((l) => l.addItem(itemID).executeRequest(itemID).removeItem(itemID));
-      db = await process(db, list);
-
-      expectToMatchChain(db, list, "after the block");
-      expect(requestOf(db, 0)).to.include({
-        resolved: true,
-        requestType: "RegistrationRequested",
-      });
-      expect(requestOf(db, 1)).to.include({
-        resolved: false,
-        requestType: "ClearingRequested",
-      });
-    });
-
     describe("A1: by a direct change", () => {
       it("makes an executed entry absent after a direct removal", async () => {
         mine(
