@@ -35,7 +35,7 @@ The GTCR Indexer monitors and indexes events from Kleros GTCR contracts, includi
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/en/download/current) (v18 or newer)
-- [pnpm](https://pnpm.io/installation) (v8 or newer)
+- [pnpm](https://pnpm.io/installation) (v10 or newer; `package.json` pins the version it builds with, and pnpm switches to it)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 
 ### Installation
