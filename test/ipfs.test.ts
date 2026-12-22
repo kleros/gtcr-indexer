@@ -73,13 +73,13 @@ describe("IPFS gateways", () => {
     axios.defaults.adapter = async (config) => {
       most = Math.max(most, ++active);
       try {
-        if (config.url!.includes("/slow")) {
-          await new Promise((_, reject) =>
-            config.signal?.addEventListener?.("abort", () =>
-              reject(new axios.CanceledError("deadline"))
-            )
+        // Slow files never answer; the others take a moment, as real ones do.
+        await new Promise<void>((resolve, reject) => {
+          config.signal?.addEventListener?.("abort", () =>
+            reject(new axios.CanceledError("deadline"))
           );
-        }
+          if (!config.url!.includes("/slow")) setTimeout(resolve, 20);
+        });
         return { config, data: { title: "OK" }, headers: {}, status: 200, statusText: "OK" };
       } finally {
         active--;
@@ -89,7 +89,7 @@ describe("IPFS gateways", () => {
     const fetchAll = (name: string, count: number) =>
       Promise.allSettled(
         Array.from({ length: count }, (_, n) =>
-          tryFetchIpfsFile(`${name}${n}`, context, schema, { timeoutMs: 100 })
+          tryFetchIpfsFile(`${name}${n}`, context, schema, { timeoutMs: 500 })
         )
       );
     // The slow files take every place, for as long as the others' deadline.
