@@ -47,13 +47,13 @@ const file = {
 };
 const keywords = `${registry} | ${file.values["Contract Address"]} | FeeDistributor V2`;
 
-const newItem = (mockDb: any, block: number) =>
+const newItem = (mockDb: any, block: number, timestamp = 0) =>
   LightGeneralizedTCR.NewItem.processEvent({
     event: LightGeneralizedTCR.NewItem.createMockEvent({
       _itemID: itemID,
       _data: `/ipfs/${CID}`,
       _addedDirectly: true,
-      mockEventData: { chainId: 100, srcAddress: registry, block: { number: block } },
+      mockEventData: { chainId: 100, srcAddress: registry, block: { number: block, timestamp } },
     } as any),
     mockDb,
   });
@@ -110,5 +110,37 @@ describe("NewItem", () => {
     db = await newItem(db, 200);
     assert.equal(db.entities.MissingItemMetadata.get(id), undefined);
     assert.equal(db.entities.LItem.get(id)!.keywords, keywords);
+  });
+
+  it("sweeps other items when a live submission arrives", async () => {
+    const other = `0x${"1".repeat(64)}@${registry}`;
+    const waiting = (db: any) =>
+      db.entities.MissingItemMetadata.set({
+        id: other,
+        item_id: other,
+        sweepChainId: 100,
+        attempts: 1,
+        nextAttemptBlock: 0n,
+      });
+    // Any saved item will do: reuse one the handler wrote without its file.
+    online = false;
+    const seeded = await newItem(MockDb.createMockDb().entities.LRegistry.set(list), 1_000);
+    const blank = seeded.entities.LItem.get(id)!;
+    const db = waiting(
+      MockDb.createMockDb()
+        .entities.LRegistry.set(list)
+        .entities.LItem.set({ ...blank, id: other, itemID: other.split("@")[0] })
+    );
+    online = true;
+
+    // An event from a resync catching up doesn't sweep.
+    const old = await newItem(db, 2_000);
+    assert.equal(old.entities.LItem.get(other)!.key1, undefined);
+    assert.equal(old.entities.LItem.get(id)!.key1, "FeeDistributor V2");
+
+    const live = await newItem(db, 2_000, Math.floor(Date.now() / 1000));
+    assert.equal(live.entities.LItem.get(other)!.key1, "FeeDistributor V2");
+    assert.equal(live.entities.MissingItemMetadata.get(other), undefined);
+    assert.equal(live.entities.LItem.get(id)!.key1, "FeeDistributor V2");
   });
 });

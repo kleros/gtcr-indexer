@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import axios from "axios";
 import { EffectContext, S } from "envio";
-import { fallbackGateways, tryFetchIpfsFile } from "../src/utils/ipfs";
+import { fallbackGateways, MAX_PARALLEL_FETCHES, tryFetchIpfsFile } from "../src/utils/ipfs";
 import { fetchItemData } from "../src/utils/ipfs/fetchItemData";
 import { fetchEvidenceData } from "../src/utils/ipfs/fetchEvidenceData";
 import { fetchRegistryMetadata } from "../src/utils/ipfs/fetchRegistryMetadata";
@@ -65,6 +65,41 @@ describe("IPFS gateways", () => {
     const started = Date.now();
     assert.deepEqual(await tryFetchIpfsFile("cid", context, schema, { timeoutMs: 50 }), { title: "OK" });
     assert.ok(Date.now() - started < 1_000);
+  });
+
+  it("starts a file's deadline when it is requested, not while it waits in line", async () => {
+    let active = 0;
+    let most = 0;
+    axios.defaults.adapter = async (config) => {
+      most = Math.max(most, ++active);
+      try {
+        if (config.url!.includes("/slow")) {
+          await new Promise((_, reject) =>
+            config.signal?.addEventListener?.("abort", () =>
+              reject(new axios.CanceledError("deadline"))
+            )
+          );
+        }
+        return { config, data: { title: "OK" }, headers: {}, status: 200, statusText: "OK" };
+      } finally {
+        active--;
+      }
+    };
+    process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "";
+    const fetchAll = (name: string, count: number) =>
+      Promise.allSettled(
+        Array.from({ length: count }, (_, n) =>
+          tryFetchIpfsFile(`${name}${n}`, context, schema, { timeoutMs: 100 })
+        )
+      );
+    // The slow files take every place, for as long as the others' deadline.
+    const [slow, good] = await Promise.all([
+      fetchAll("slow", MAX_PARALLEL_FETCHES),
+      fetchAll("good", MAX_PARALLEL_FETCHES * 2),
+    ]);
+    assert.ok(slow.every(({ status }) => status === "rejected"));
+    assert.ok(good.every(({ status }) => status === "fulfilled"));
+    assert.equal(most, MAX_PARALLEL_FETCHES);
   });
 
   it("logs why a response was rejected", async () => {

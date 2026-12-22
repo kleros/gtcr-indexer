@@ -10,14 +10,15 @@ import {
   JSONValueToBool,
   JSONValueToMaybeString,
 } from "../../utils";
+import { MAX_PARALLEL_FETCHES } from "../../utils/ipfs";
 import { fetchItemData, ItemMetadata } from "../../utils/ipfs/fetchItemData";
 
 // NewItem fetches an item's metadata once, seconds after submission. When that
 // fetch fails, the item is saved without properties or search keys, and
 // searches by name or address miss it. Such items are recorded as
 // MissingItemMetadata and fetched again: when one of their requests resolves,
-// and by a sweep that runs with live ItemStatusChange events, with a growing
-// delay between attempts.
+// and by a sweep that runs with live NewItem and ItemStatusChange events, with
+// a growing delay between attempts.
 
 type Context = Pick<
   loaderContext,
@@ -40,11 +41,10 @@ export const SWEEP_INTERVAL_BLOCKS: Record<number, number> = {
 const MAX_DELAY_SWEEPS = 144;
 
 /**
- * The most items one sweep fetches. They run in parallel, so a sweep takes
- * about as long as one fetch, and a backlog left by a resync clears in a
- * sweep or two.
+ * The most items one sweep fetches: as many as a gateway takes at a time, so
+ * a sweep takes about as long as one fetch. Events wait for it meanwhile.
  */
-export const MAX_FETCHES_PER_SWEEP = 50;
+export const MAX_FETCHES_PER_SWEEP = MAX_PARALLEL_FETCHES;
 
 /**
  * After this many failed attempts (about 13 days of retries), sweeps give up:
@@ -237,7 +237,8 @@ const LIVE_EVENT_MAX_AGE_SECONDS = 60 * 60;
  * Fetches again the items whose next attempt is due, at most once every
  * SWEEP_INTERVAL_BLOCKS. Runs only on live events, so a full resync doesn't
  * retry files that are gone for every past interval. Items that failed during
- * a resync are swept at the first live ItemStatusChange on their chain.
+ * a resync are swept from the first live NewItem or ItemStatusChange on their
+ * chain.
  */
 export async function sweepMissingItemMetadata(
   chainId: number,

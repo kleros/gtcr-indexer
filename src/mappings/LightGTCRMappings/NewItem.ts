@@ -3,6 +3,7 @@ import { extractPath, ONE, ZERO, ZERO_ADDRESS } from "../../utils";
 import { fetchItemData } from "../../utils/ipfs/fetchItemData";
 import {
   recordMissingItemMetadata,
+  sweepMissingItemMetadata,
   withItemMetadata,
 } from "../helpers/itemMetadata";
 
@@ -13,6 +14,13 @@ import {
 // handleRequestSubmitted.
 LightGeneralizedTCR.NewItem.handlerWithLoader({
   loader: async ({ event, context }) => {
+    await sweepMissingItemMetadata(
+      event.chainId,
+      event.block.number,
+      event.block.timestamp,
+      context
+    );
+
     const ipfsHash = extractPath(event.params._data);
 
     const graphItemID =
