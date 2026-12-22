@@ -143,4 +143,44 @@ describe("NewItem", () => {
     assert.equal(live.entities.MissingItemMetadata.get(other), undefined);
     assert.equal(live.entities.LItem.get(id)!.key1, "FeeDistributor V2");
   });
+
+  it("requests the new item's file without waiting for the sweep's", async () => {
+    const other = `0x${"1".repeat(64)}@${registry}`;
+    const otherCID = `Qm${"a".repeat(44)}`;
+    online = false;
+    const seeded = await newItem(MockDb.createMockDb().entities.LRegistry.set(list), 1_000);
+    const blank = seeded.entities.LItem.get(id)!;
+    const db = MockDb.createMockDb()
+      .entities.LRegistry.set(list)
+      .entities.LItem.set({
+        ...blank,
+        id: other,
+        itemID: other.split("@")[0],
+        data: `/ipfs/${otherCID}`,
+      })
+      .entities.MissingItemMetadata.set({
+        id: other,
+        item_id: other,
+        sweepChainId: 100,
+        attempts: 1,
+        nextAttemptBlock: 0n,
+      });
+
+    // The sweep's file answers only once the new item's has been requested.
+    let requested = () => {};
+    const newItemRequested = new Promise<void>((resolve) => (requested = resolve));
+    axios.defaults.adapter = async (config) => {
+      if (config.url!.endsWith(otherCID)) {
+        await Promise.race([
+          newItemRequested,
+          new Promise((_, reject) => setTimeout(() => reject(new Error("blocked")), 1_000)),
+        ]);
+      } else requested();
+      return { config, data: file, headers: {}, status: 200, statusText: "OK" };
+    };
+
+    const live = await newItem(db, 2_000, Math.floor(Date.now() / 1000));
+    assert.equal(live.entities.LItem.get(id)!.key1, "FeeDistributor V2");
+    assert.equal(live.entities.LItem.get(other)!.key1, "FeeDistributor V2");
+  });
 });

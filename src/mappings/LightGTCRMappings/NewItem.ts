@@ -14,13 +14,6 @@ import {
 // handleRequestSubmitted.
 LightGeneralizedTCR.NewItem.handlerWithLoader({
   loader: async ({ event, context }) => {
-    await sweepMissingItemMetadata(
-      event.chainId,
-      event.block.number,
-      event.block.timestamp,
-      context
-    );
-
     const ipfsHash = extractPath(event.params._data);
 
     const graphItemID =
@@ -30,6 +23,14 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
       context.LRegistry.get(event.srcAddress.toLowerCase()),
       context.LItem.get(graphItemID),
       context.effect(fetchItemData, { ipfsHash }),
+      // Alongside, so this item's file doesn't wait for the sweep's. If the
+      // sweep retries this same item, what is saved below replaces its result.
+      sweepMissingItemMetadata(
+        event.chainId,
+        event.block.number,
+        event.block.timestamp,
+        context
+      ),
     ]);
 
     if (!registry) {

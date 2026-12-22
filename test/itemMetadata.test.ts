@@ -331,7 +331,7 @@ describe("sweepMissingItemMetadata", () => {
   it("doesn't run while a resync is catching up", async () => {
     const item = blankItem();
     const { context, fetches, sweeps } = fakeContext({ items: [item], missing: [entryFor(item)] });
-    await sweepMissingItemMetadata(100, 10_000, now - 2 * 60 * 60, context, now);
+    await sweepMissingItemMetadata(100, 10_000, now - 11 * 60, context, now);
     assert.equal(fetches.length, 0);
     assert.equal(sweeps.size, 0);
   });
