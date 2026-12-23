@@ -2,11 +2,41 @@ import { EffectContext, S } from "envio";
 import axios from "axios";
 import https from "https";
 
+/** The most files fetched from one gateway at a time. The rest wait in line. */
+export const MAX_PARALLEL_FETCHES = 100;
+
 const httpsAgent = new https.Agent({
   // rejectUnauthorized: false, // Disable TLS cert check for debug
   keepAlive: true,
-  maxSockets: 100,
+  maxSockets: MAX_PARALLEL_FETCHES,
 });
+
+const lines = new Map<string, { free: number; waiting: (() => void)[] }>();
+
+/**
+ * Runs a fetch once the gateway has a free place. Envio starts every fetch of
+ * a batch at once, which in a resync can be thousands. A deadline must start
+ * inside `run`: if it also counted the wait, a few slow files would hold every
+ * connection until all the files behind them had timed out unrequested.
+ */
+async function inTurn<T>(endpoint: string, run: () => Promise<T>): Promise<T> {
+  let line = lines.get(endpoint);
+  if (!line) {
+    line = { free: MAX_PARALLEL_FETCHES, waiting: [] };
+    lines.set(endpoint, line);
+  }
+  const { waiting } = line;
+  if (line.free > 0) line.free--;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  try {
+    return await run();
+  } finally {
+    // Hand the place to the next in line, or give it back.
+    const next = waiting.shift();
+    if (next) next();
+    else line.free++;
+  }
+}
 
 // How long to wait for one gateway. A file the CDN cannot locate takes about
 // 55 s to fail, and blocks indexing meanwhile. Item files give up sooner
@@ -84,11 +114,13 @@ async function fetchFromEndpoint<T extends object>(
 ): Promise<T | null> {
   const url = `${endpoint}/${ipfsHash}`;
   try {
-    const { data } = await axios.get<unknown>(url, {
-      httpsAgent,
-      signal: AbortSignal.timeout(timeoutMs),
-      maxContentLength: MAX_FILE_BYTES,
-    });
+    const { data } = await inTurn(endpoint, () =>
+      axios.get<unknown>(url, {
+        httpsAgent,
+        signal: AbortSignal.timeout(timeoutMs),
+        maxContentLength: MAX_FILE_BYTES,
+      })
+    );
 
     // A gateway can return HTML or an error object with HTTP 200. HTML fails
     // the schema. An object with none of the schema's fields is a gateway

@@ -3,6 +3,7 @@ import { extractPath, ONE, ZERO, ZERO_ADDRESS } from "../../utils";
 import { fetchItemData } from "../../utils/ipfs/fetchItemData";
 import {
   recordMissingItemMetadata,
+  sweepMissingItemMetadata,
   withItemMetadata,
 } from "../helpers/itemMetadata";
 
@@ -22,6 +23,14 @@ LightGeneralizedTCR.NewItem.handlerWithLoader({
       context.LRegistry.get(event.srcAddress.toLowerCase()),
       context.LItem.get(graphItemID),
       context.effect(fetchItemData, { ipfsHash }),
+      // Alongside, so this item's file doesn't wait for the sweep's. If the
+      // sweep retries this same item, what is saved below replaces its result.
+      sweepMissingItemMetadata(
+        event.chainId,
+        event.block.number,
+        event.block.timestamp,
+        context
+      ),
     ]);
 
     if (!registry) {

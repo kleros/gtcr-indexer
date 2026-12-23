@@ -16,8 +16,8 @@ import { fetchItemData, ItemMetadata } from "../../utils/ipfs/fetchItemData";
 // fetch fails, the item is saved without properties or search keys, and
 // searches by name or address miss it. Such items are recorded as
 // MissingItemMetadata and fetched again: when one of their requests resolves,
-// and by a sweep that runs with live ItemStatusChange events, with a growing
-// delay between attempts.
+// and by a sweep that runs with live NewItem and ItemStatusChange events, with
+// a growing delay between attempts.
 
 type Context = Pick<
   loaderContext,
@@ -40,11 +40,11 @@ export const SWEEP_INTERVAL_BLOCKS: Record<number, number> = {
 const MAX_DELAY_SWEEPS = 144;
 
 /**
- * The most items one sweep fetches. They run in parallel, so a sweep takes
- * about as long as one fetch, and a backlog left by a resync clears in a
- * sweep or two.
+ * The most items one sweep fetches. Events wait for a sweep, so it stays under
+ * MAX_PARALLEL_FETCHES: it then takes about as long as one fetch, and leaves
+ * places for the files of new items.
  */
-export const MAX_FETCHES_PER_SWEEP = 50;
+export const MAX_FETCHES_PER_SWEEP = 80;
 
 /**
  * After this many failed attempts (about 13 days of retries), sweeps give up:
@@ -230,14 +230,19 @@ export async function refetchMissingItemMetadata(
   return withItemMetadata(item, metadata, context);
 }
 
-/** Events older than this are from a resync catching up; they don't sweep. */
-const LIVE_EVENT_MAX_AGE_SECONDS = 60 * 60;
+/**
+ * Events older than this are from a resync or restart catching up; they don't
+ * sweep. About one sweep interval: a batch spanning several would count one
+ * failed fetch once per sweep, because Envio repeats a failure within a batch.
+ */
+const LIVE_EVENT_MAX_AGE_SECONDS = 10 * 60;
 
 /**
  * Fetches again the items whose next attempt is due, at most once every
  * SWEEP_INTERVAL_BLOCKS. Runs only on live events, so a full resync doesn't
  * retry files that are gone for every past interval. Items that failed during
- * a resync are swept at the first live ItemStatusChange on their chain.
+ * a resync are swept from the first live NewItem or ItemStatusChange on their
+ * chain.
  */
 export async function sweepMissingItemMetadata(
   chainId: number,
