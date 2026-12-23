@@ -61,14 +61,6 @@ describe("Contract reads", () => {
     }),
   ];
 
-  const metaEvidence = (): Events => [
-    LightGeneralizedTCR.MetaEvidence.createMockEvent({
-      _metaEvidenceID: 0n,
-      _evidence: "/ipfs/registry.json",
-      mockEventData: at(1),
-    }),
-  ];
-
   const failure = async (events: Events): Promise<unknown> => {
     try {
       await db.processEvents(events);
@@ -85,9 +77,7 @@ describe("Contract reads", () => {
     block++;
     status = REGISTRATION_REQUESTED;
     chain.files["item.json"] = { columns: [], values: {} };
-    chain.files["registry.json"] = { metadata: {} };
     chain.reads = {
-      arbitrator: () => list,
       arbitratorDisputeIDToItemID: () => itemID,
       getItemInfo: () => [status, 1n, 0n],
       getRequestInfo: () => [
@@ -128,7 +118,6 @@ describe("Contract reads", () => {
   for (const [name, events] of [
     ["ItemStatusChange", resolve],
     ["Ruling", ruling],
-    ["MetaEvidence arbitrator", metaEvidence],
   ] as const) {
     it(`stops when the RPC keeps refusing the ${name} read`, async () => {
       db = await db.processEvents(submit());

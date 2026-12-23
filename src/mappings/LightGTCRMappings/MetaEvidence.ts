@@ -5,7 +5,6 @@ import {
   JSONValueToMaybeString,
   ONE,
 } from "../../utils";
-import { getArbitrator } from "../../utils/contract/getArbitrator";
 import { fetchRegistryMetadata } from "../../utils/ipfs/fetchRegistryMetadata";
 
 LightGeneralizedTCR.MetaEvidence.handlerWithLoader({
@@ -71,21 +70,3 @@ LightGeneralizedTCR.MetaEvidence.handlerWithLoader({
 
   handler: async ({ event, context, loaderReturn }) => {},
 });
-
-LightGeneralizedTCR.MetaEvidence.contractRegister(
-  async ({ context, event }) => {
-    const arbitratorAddr = await getArbitrator({
-      input: {
-        contractAddress: event.srcAddress,
-        chainId: event.chainId,
-        blockNumber: event.block.number,
-      },
-      context,
-    });
-
-    context.addIArbitrator(arbitratorAddr.toLowerCase());
-    context.log.info(
-      `Registered new Light Arbitrator at ${arbitratorAddr} for ${event.srcAddress}`
-    );
-  }
-);

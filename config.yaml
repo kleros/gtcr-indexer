@@ -90,6 +90,13 @@ networks:
         start_block: 16969180
       - name: GeneralizedTCR
       - name: IArbitrator
+        # The Kleros court, from the network's start_block. Disputes register
+        # arbitrators too, but Envio keeps only the first registration it
+        # handles: if a later one came first, the older events would be skipped.
+        # No start_block here: it would also apply to every arbitrator a dispute
+        # registers, and fetching their old events can stall the indexer.
+        address:
+          - 0x9C1dA9A04925bDfDedf0f6421bC7EEa8305F9002
   - id: 1
     start_block: 10247117
     contracts:
@@ -104,6 +111,9 @@ networks:
         start_block: 10247117
       - name: GeneralizedTCR
       - name: IArbitrator
+        # The Kleros court, from the start (see Gnosis above).
+        address:
+          - 0x988b3A538b618C7A603e1c11Ab82Cd16dbE28069
   - id: 11155111
     start_block: 4048282
     contracts:
@@ -118,5 +128,8 @@ networks:
         start_block: 4048282
       - name: GeneralizedTCR
       - name: IArbitrator
+        # The Kleros court, from the start (see Gnosis above).
+        address:
+          - 0x90992fb4E15ce0C59aEFfb376460Fda4Ee19C879
 
 unordered_multichain_mode: true
