@@ -50,7 +50,6 @@ export class LightList {
 
   constructor(private block = FIRST_BLOCK) {
     chain.reads = {
-      arbitrator: () => arbitrator,
       getItemInfo: ([id], block) => {
         const item = this.at(block).items[id as string];
         if (!item) return [0, 0n, 0n];

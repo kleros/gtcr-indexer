@@ -1,6 +1,5 @@
 import { GeneralizedTCR } from "generated";
 import { ONE } from "../../utils";
-import { getArbitratorClassic } from "../../utils/contract/classic/getArbitrator";
 import { createRegistry } from "../helpers/createClassicRegistry";
 
 GeneralizedTCR.MetaEvidence.handlerWithLoader({
@@ -43,20 +42,4 @@ GeneralizedTCR.MetaEvidence.handlerWithLoader({
   },
 
   handler: async ({ event, context, loaderReturn }) => {},
-});
-
-GeneralizedTCR.MetaEvidence.contractRegister(async ({ context, event }) => {
-  const arbitratorAddr = await getArbitratorClassic({
-    input: {
-      contractAddress: event.srcAddress,
-      chainId: event.chainId,
-      blockNumber: event.block.number,
-    },
-    context,
-  });
-
-  context.addIArbitrator(arbitratorAddr.toLowerCase());
-  context.log.info(
-    `Registered new Arbitrator at ${arbitratorAddr} for ${event.srcAddress}`
-  );
 });

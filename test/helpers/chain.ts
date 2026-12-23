@@ -11,6 +11,7 @@ import {
   toFunctionSelector,
 } from "viem";
 import { abi as arbitratorAbi } from "../../abis/IArbitrator";
+import { abi as classicAbi } from "../../abis/GeneralizedTCR";
 import { abi as lightAbi } from "../../abis/LightGeneralizedTCR";
 
 export type RpcError = { code: number; message: string };
@@ -59,7 +60,12 @@ export const resetChain = () => {
   chain.lookups = [];
 };
 
-const abi: Abi = [...(lightAbi as Abi), ...(arbitratorAbi as Abi)];
+const abi: Abi = [
+  ...(lightAbi as Abi),
+  ...(arbitratorAbi as Abi),
+  // Last, so the Light version answers for a function that both lists have.
+  ...(classicAbi as Abi),
+];
 const selectors = new Set(
   abi
     .filter((entry): entry is AbiFunction => entry.type === "function")
@@ -203,8 +209,15 @@ Object.assign(https, {
   },
 });
 
-process.env.ENVIO_GNOSIS_RPC_URL = url;
-process.env.ENVIO_GNOSIS_FALLBACK_RPC_URL = url;
+for (const name of [
+  "GNOSIS",
+  "GNOSIS_FALLBACK",
+  "MAINNET",
+  "MAINNET_FALLBACK",
+  "SEPOLIA",
+]) {
+  process.env[`ENVIO_${name}_RPC_URL`] = url;
+}
 process.env.ENVIO_RPC_BATCH_SIZE = "3";
 process.env.ENVIO_KLEROS_CDN_LINK = `${url}/ipfs`;
 process.env.ENVIO_IPFS_FALLBACK_GATEWAYS = "https://backup.example/ipfs";

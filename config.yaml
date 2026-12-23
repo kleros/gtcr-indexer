@@ -90,10 +90,10 @@ networks:
         start_block: 16969180
       - name: GeneralizedTCR
       - name: IArbitrator
-        # The Kleros court, from the network's start_block. Lists also register
-        # it, but Envio keeps only the first registration it handles: if a
-        # later list's came first, the court's older events were skipped.
-        # No start_block here: it would also apply to every arbitrator a list
+        # The Kleros court, from the network's start_block. Disputes register
+        # arbitrators too, but Envio keeps only the first registration it
+        # handles: if a later one came first, the older events would be skipped.
+        # No start_block here: it would also apply to every arbitrator a dispute
         # registers, and fetching their old events can stall the indexer.
         address:
           - 0x9C1dA9A04925bDfDedf0f6421bC7EEa8305F9002

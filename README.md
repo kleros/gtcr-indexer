@@ -24,11 +24,11 @@ The GTCR Indexer monitors and indexes events from Kleros GTCR contracts, includi
 
 ## Supported Networks
 
-| Network          | Chain ID | Start Block | Contracts                     |
-| ---------------- | -------- | ----------- | ----------------------------- |
-| Ethereum Mainnet | 1        | 10,247,117  | GTCRFactory, LightGTCRFactory |
-| Gnosis Chain     | 100      | 16,969,180  | GTCRFactory, LightGTCRFactory |
-| Sepolia Testnet  | 11155111 | 4,048,282   | GTCRFactory, LightGTCRFactory |
+| Network          | Chain ID | Start Block | Contracts                                   |
+| ---------------- | -------- | ----------- | ------------------------------------------- |
+| Ethereum Mainnet | 1        | 10,247,117  | GTCRFactory, LightGTCRFactory, Kleros court |
+| Gnosis Chain     | 100      | 16,969,180  | GTCRFactory, LightGTCRFactory, Kleros court |
+| Sepolia Testnet  | 11155111 | 4,048,282   | GTCRFactory, LightGTCRFactory, Kleros court |
 
 ## Quick Start
 

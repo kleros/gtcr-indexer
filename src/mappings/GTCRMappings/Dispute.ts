@@ -130,3 +130,9 @@ GeneralizedTCR.Dispute.handlerWithLoader({
   },
   handler: async ({ event, context, loaderReturn }) => {},
 });
+
+// The event names the arbitrator, so no contract read is needed. Reads can
+// finish out of order, and Envio starts a contract at the first registration.
+GeneralizedTCR.Dispute.contractRegister(({ event, context }) => {
+  context.addIArbitrator(event.params._arbitrator.toLowerCase());
+});
